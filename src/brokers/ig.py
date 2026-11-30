@@ -19,9 +19,14 @@ How it maps onto the agent:
   * entries: MARKET -> an OTC market deal; LIMIT -> a LIMIT working order
     (IG has no resting DAY limit on positions) - the agent's
     entry_timeout_minutes cancels it if it doesn't fill.
-  * stop / target: STOP and LIMIT working orders in the closing direction
-    with forceOpen=false, so a fill nets the position off. Your IG account
-    must not be set to "force open" for this to close rather than hedge.
+  * stop / target: set ON the position (its stopLevel / limitLevel), not as
+    separate working orders. IG working orders aren't tied to a position: a
+    stop or target left behind after the trade closed another way later
+    OPENS a new position in the other direction (24-25 Nov 2026 left ten
+    orphan deals that way). Attached levels go when the position goes. The
+    ids the agent keeps are this adapter's handles - "STOP:<dealId>" and
+    "LIMIT:<dealId>" - not IG order ids. Rows saved before this change keep
+    their old working-order ids and are handled as before.
   * order state: open working orders and positions first, then the
     activity history (POSITION_OPENED, STOP_ORDER_FILLED, ...).
   * IG limits historical price points per week (10,000 on most accounts):
@@ -88,6 +93,9 @@ def _f(v):
 FILLED_ACTIONS = {"POSITION_OPENED", "POSITION_CLOSED", "POSITION_PARTIALLY_CLOSED",
                   "LIMIT_ORDER_FILLED", "STOP_ORDER_FILLED"}
 DEAD_ACTIONS = {"WORKING_ORDER_DELETED", "LIMIT_ORDER_DELETED", "STOP_ORDER_DELETED", "POSITION_DELETED"}
+CLOSE_ACTIONS = {"POSITION_CLOSED", "POSITION_PARTIALLY_CLOSED", "STOP_ORDER_FILLED", "LIMIT_ORDER_FILLED"}
+ATTACHED_KINDS = ("STOP", "LIMIT")          # handle prefixes for exits set on the position
+_KEEP = object()
 
 
 def _mid(price: dict | None) -> float | None:
@@ -212,6 +220,15 @@ def _num(text) -> float | None:
     return float(m.group(1)) if m else None
 
 
+def _handle(order_id):
+    """("STOP"|"LIMIT", [deal ids]) for an attached-exit handle, else None."""
+    text = str(order_id or "")
+    kind, sep, rest = text.partition(":")
+    if sep and kind in ATTACHED_KINDS and rest:
+        return kind, [d for d in rest.split(",") if d]
+    return None
+
+
 def _is_trading(method: str, path: str) -> bool:
     return method != "GET" and (path.startswith("/positions") or path.startswith("/workingorders"))
 
@@ -245,6 +262,8 @@ class IGClient(BrokerClient):
         self._cache: dict = {}            # GET path -> (time, data) for the account endpoints
         self._specs: dict = {}            # epic -> (time, instrument_spec)
         self._fx: dict = {}               # (from, to) -> (time, rate)
+        self._levels: dict = {}           # deal id -> the stop / limit levels the agent attached
+        self._closes: dict = {}           # (deal ids,) -> (leg, level, size) once a position has gone
         self._acct_ccy: str | None = None
         if session is None:
             import requests
@@ -470,7 +489,8 @@ class IGClient(BrokerClient):
             pnl = ((mid - level) * qty * per) if (mid is not None and level is not None) else None
             out.append({"symbol": mkt.get("epic"), "name": mkt.get("instrumentName"), "quantity": qty,
                         "average_cost": level, "market_price": mid, "unrealized_pnl": pnl,
-                        "currency": pos.get("currency"), "deal_id": pos.get("dealId")})
+                        "currency": pos.get("currency"), "deal_id": pos.get("dealId"),
+                        "stop_level": pos.get("stopLevel"), "limit_level": pos.get("limitLevel")})
         return out
 
     def get_open_orders(self) -> list[dict]:
@@ -497,6 +517,9 @@ class IGClient(BrokerClient):
 
     def get_order_state(self, order_id) -> dict:
         oid = str(order_id)
+        handle = _handle(oid)
+        if handle:
+            return self._attached_state(*handle)
         for o in self.get_open_orders():
             if o["id"] == oid:
                 return {"status": "WORKING", "active": True, "quantity": o["quantity"], "filled": 0,
@@ -941,18 +964,125 @@ class IGClient(BrokerClient):
                            "currencyCode": self._order_currency(symbol)})
 
     def place_stop_order(self, symbol, closing_direction, quantity, stop_price, currency=None) -> str:
-        return self._working(symbol, closing_direction, quantity, stop_price, "STOP")
+        return self._attach(symbol, closing_direction, "STOP", stop_price)
 
     def place_target_order(self, symbol, closing_direction, quantity, limit_price, currency=None) -> str:
-        return self._working(symbol, closing_direction, quantity, limit_price, "LIMIT")
+        return self._attach(symbol, closing_direction, "LIMIT", limit_price)
 
     def modify_stop_order(self, order_id, new_stop_price: float):
+        handle = _handle(order_id)
+        if handle:
+            for p in self._open_deals(handle[1]):
+                self._amend(p, stop=new_stop_price)
+            return
         self._request("PUT", f"/workingorders/otc/{order_id}", 2,
                       {"level": self.round_price(new_stop_price), "type": "STOP",
                        "timeInForce": "GOOD_TILL_CANCELLED", "guaranteedStop": False})
 
     def cancel_order(self, order_id):
+        handle = _handle(order_id)
+        if handle:
+            kind, ids = handle
+            for p in self._open_deals(ids):        # a closed position has nothing left to cancel
+                self._amend(p, **{"stop" if kind == "STOP" else "limit": None})
+            return
         self._request("DELETE", f"/workingorders/otc/{order_id}", 2)
+
+    # ---- exits attached to the position ------------------------------
+    def _open_deals(self, ids) -> list[dict]:
+        ids = set(ids)
+        return [p for p in self.get_open_positions() if p.get("deal_id") in ids and p["quantity"]]
+
+    def _attach(self, symbol, closing_direction, kind, level) -> str:
+        """Set the stop (kind STOP) or target (LIMIT) on every open deal in
+        `symbol` that `closing_direction` would close."""
+        long_side = closing_direction == "SELL"
+        deals = [p for p in self.get_open_positions()
+                 if p["symbol"] == symbol and p["quantity"] and (p["quantity"] > 0) == long_side]
+        if not deals:
+            raise BrokerError(f"No open {'long' if long_side else 'short'} {symbol} position to set a "
+                              f"{'stop' if kind == 'STOP' else 'target'} on")
+        for p in deals:
+            self._amend(p, **{"stop" if kind == "STOP" else "limit": level})
+        return f"{kind}:" + ",".join(p["deal_id"] for p in deals)
+
+    def _amend(self, pos: dict, stop=_KEEP, limit=_KEEP):
+        """PUT the position's stop and limit levels (IG wants both each time;
+        None removes one). Remembers them for _attached_state."""
+        def level(new, old):
+            if new is _KEEP:
+                return old
+            return None if new is None else self.round_price(new)
+        stop_level = level(stop, pos.get("stop_level"))
+        limit_level = level(limit, pos.get("limit_level"))
+        body = {"stopLevel": stop_level, "limitLevel": limit_level, "guaranteedStop": False, "trailingStop": False}
+        ref = self._request("PUT", f"/positions/otc/{pos['deal_id']}", 2, body).get("dealReference")
+        self._confirm(ref, {"direction": "amend", "size": abs(pos["quantity"]), "epic": pos["symbol"],
+                            "level": stop_level if stop is not _KEEP else limit_level,
+                            "currencyCode": pos.get("currency")})
+        pos["stop_level"], pos["limit_level"] = stop_level, limit_level
+        self._levels[pos["deal_id"]] = {"stop": stop_level, "limit": limit_level,
+                                        "entry": pos.get("average_cost"), "long": pos["quantity"] > 0,
+                                        "size": abs(pos["quantity"]), "symbol": pos["symbol"]}
+
+    def _attached_state(self, kind: str, ids: list[str]) -> dict:
+        """State of an attached stop/target: working while the position is
+        open; once it has gone, the leg that closed it is FILLED and the
+        other CANCELLED."""
+        open_deals = self._open_deals(ids)
+        if open_deals:
+            qty = size_num(sum(abs(p["quantity"]) for p in open_deals))
+            return {"status": "WORKING", "active": True, "quantity": qty, "filled": 0, "avg_fill_price": None}
+        leg, level, size = self._closed_by(tuple(ids))
+        if leg == kind:
+            return {"status": "FILLED", "active": False, "quantity": size, "filled": size, "avg_fill_price": level}
+        return {"status": "CANCELLED", "active": False, "quantity": 0, "filled": 0, "avg_fill_price": None}
+
+    def _closed_by(self, ids: tuple) -> tuple:
+        """(leg, level, size) for a position that has gone: IG's activity
+        says STOP/LIMIT when it can; otherwise the closing level decides -
+        at a loss = the stop, at a profit = the target."""
+        hit = self._closes.get(ids)
+        if hit:
+            return hit
+        info = next((self._levels[i] for i in ids if i in self._levels), {})
+        size = size_num(sum(self._levels[i]["size"] for i in ids if i in self._levels)) or 0
+        leg = level = None
+        frm = (datetime.now(timezone.utc) - timedelta(days=30)).strftime("%Y-%m-%dT%H:%M:%S")
+        for deal in ids:
+            try:
+                acts = self._request("GET", "/history/activity", 3, params={
+                    "from": frm, "detailed": "true", "dealId": deal, "pageSize": 50}).get("activities", [])
+            except BrokerError:
+                acts = []
+            for a in acts:
+                det = a.get("details", {}) or {}
+                types = {x.get("actionType") for x in det.get("actions", [])}
+                if types & CLOSE_ACTIONS:
+                    level = det.get("level") or a.get("level") or level
+                    size = size or size_num(float(det.get("size") or 0))
+                    if "STOP_ORDER_FILLED" in types:
+                        leg = "STOP"
+                    elif "LIMIT_ORDER_FILLED" in types:
+                        leg = "LIMIT"
+        if level is None and info.get("symbol"):
+            try:
+                level = self.get_current_price(info["symbol"])
+            except Exception:  # noqa: BLE001 - leave it to the heuristic below
+                level = None
+        if leg is None:
+            stop, limit, entry = info.get("stop"), info.get("limit"), info.get("entry")
+            if level is not None and stop is not None and limit is not None:
+                leg = "STOP" if abs(float(level) - stop) <= abs(float(level) - limit) else "LIMIT"
+            elif level is not None and entry is not None:
+                gain = (float(level) - float(entry)) * (1 if info.get("long", True) else -1)
+                leg = "LIMIT" if gain > 0 else "STOP"
+            else:
+                leg = "STOP"
+            if level is None:
+                level = info.get("stop") if leg == "STOP" else info.get("limit")
+        self._closes[ids] = (leg, level, size)
+        return self._closes[ids]
 
     def close_position(self, symbol, direction, quantity, currency=None) -> str:
         """Opposite market deal with forceOpen=false, which IG nets against
