@@ -22,7 +22,7 @@ import threading
 import time
 from pathlib import Path
 
-from src import ig_hours
+from src import base_breakout, ig_hours
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +75,13 @@ class IG24Screener:
         self.discovering = None            # {"nodes": n, "markets": m} while a discovery runs
         self._thread = None
         self.last_report: dict | None = None
+        # Base-and-breakout pre-filter (src/base_breakout.py) on daily
+        # candles, for the top `ig_check_top` markets only, no RS rating
+        # (forex pairs and indices don't rank against each other). The
+        # orchestrator sets daily_store so candles survive restarts.
+        self.base_cfg = base_breakout.settings(config)
+        self.daily_store = None
+        self._daily = None
         self._load()
 
     # ---- universe
@@ -173,6 +180,8 @@ class IG24Screener:
             for c, r, mv in zip(ok, room, move):
                 c["score"] = round(0.7 * r + 0.3 * mv, 1)
         ok.sort(key=lambda c: c["score"], reverse=True)
+        if self.base_cfg["mode"] != "off" and ok:
+            ok = self._base_screen(ok)
         keep = [s for s in self.open_symbols() if s in meta]
         picks = list(dict.fromkeys(keep + [c["symbol"] for c in ok]))[: self.cfg["max_watch"]]
         watched = self.broker.watch(picks) if hasattr(self.broker, "watch") else picks
@@ -184,10 +193,39 @@ class IG24Screener:
         by = {c["symbol"]: c for c in cands}
         return [{"symbol": e, "name": by.get(e, {}).get("name", e)} for e in watched]
 
+    def _base_screen(self, ok: list[dict]) -> list[dict]:
+        cfg = {**self.base_cfg, "min_rs": 0}
+        if self._daily is None:
+            self._daily = base_breakout.DailyHistory(self.broker, self.daily_store)
+        checked = []
+        for c in ok[: cfg["ig_check_top"]]:
+            try:
+                daily = self._daily.get(c["symbol"], cfg["ig_history_days"])
+            except Exception as exc:  # noqa: BLE001 - shown on the card; the market keeps its IG score
+                logger.warning("Base screen: no daily candles for %s: %s", c["symbol"], exc)
+                continue
+            c.update(base_breakout.analyse(daily, cfg))
+            c["base_bucket"] = base_breakout.bucket(c, cfg)
+            checked.append(c)
+        if cfg["mode"] not in ("rank", "only"):
+            return ok
+        ordered = base_breakout.order(checked, cfg)
+        if cfg["mode"] == "only":
+            kept = {c["symbol"] for c in ordered}
+            for c in ok:
+                if c["symbol"] not in kept:
+                    c["excluded"] = "no wanted base stage" if "stage" in c else "not checked for a base"
+            return ordered
+        ids = {c["symbol"] for c in ordered}
+        return ordered + [c for c in ok if c["symbol"] not in ids]
+
     def _report(self, cands: list[dict], universe: int):
         summary = self.broker.stream_summary() if hasattr(self.broker, "stream_summary") else {}
         self.last_report = {
-            "updated": time.time(), "mode": "ig24", "timeframe": self.timeframe, "ranked_by": "score",
+            "updated": time.time(), "mode": "ig24", "timeframe": self.timeframe,
+            "ranked_by": "base_stage" if self.base_cfg["mode"] in ("rank", "only") else "score",
+            "base_mode": self.base_cfg["mode"], "base_keep": self.base_cfg["keep"],
+            "base_check_top": self.base_cfg["ig_check_top"],
             "universe": universe, "top_n": self.cfg["max_watch"], "sources": [],
             "classes": self.cfg["markets"], "universe_updated": self.universe_updated,
             "discovering": self.discovering, "filters": {k: self.cfg[k] for k in ("max_spread_pct", "crypto_max_spread_pct", "min_range_pct")},

@@ -20,6 +20,7 @@ import time
 
 import pandas as pd
 
+from src import base_breakout
 from src.orchestrator import bars_to_df
 from src.moomoo_client import MoomooClient, _num
 
@@ -162,6 +163,12 @@ class Screener:
         mode = str(self.score_cfg.get("mode") or "disabled").lower()
         self.score_mode = mode if mode in SCORE_MODES else "disabled"
         self.sentiment_cfg = config.get("sentiment") or {}
+        # Base-and-breakout pre-filter on DAILY candles (src/base_breakout.py);
+        # "off" leaves the screener exactly as before. The orchestrator sets
+        # daily_store so daily candles survive restarts.
+        self.base_cfg = base_breakout.settings(config)
+        self.daily_store = None
+        self._daily = None
         # What the last run saw, for the dashboard: every candidate that
         # passed the filters, with its readings, score and whether it was picked.
         self.last_report: dict | None = None
@@ -278,6 +285,9 @@ class Screener:
         logger.info("Price/volume prefilter: %d/%d symbols survived", len(prefiltered), len(universe))
 
         candidates = []
+        base_on = self.base_cfg["mode"] != "off"
+        if base_on and self._daily is None:
+            self._daily = base_breakout.DailyHistory(self.broker, self.daily_store)
         for symbol in prefiltered:
             try:
                 bars = self.broker.get_historical_bars(
@@ -313,6 +323,10 @@ class Screener:
                     cand["relative_volume"] = compute_relative_volume(
                         df, int(sc["rvol_recent"]), int(sc["rvol_period"]))
                     cand["squeeze"] = compute_squeeze(df, int(sc["squeeze_period"]))
+                if base_on:
+                    daily = self._daily.get(symbol, self.base_cfg["history_days"])
+                    cand.update(base_breakout.analyse(daily, self.base_cfg))
+                    cand["_rs_raw"] = base_breakout.rs_raw(daily)
                 candidates.append(cand)
             except Exception:
                 logger.exception("Screener failed to evaluate %s - skipping", symbol)
@@ -332,13 +346,22 @@ class Screener:
                     candidates = [c for c in candidates
                                   if c["relative_strength"] is None or c["relative_strength"] >= float(floor)]
                 candidates.sort(key=lambda c: c["score"], reverse=True)
+        if base_on and candidates:
+            for c, r in zip(candidates, base_breakout.rs_ratings([c.pop("_rs_raw", None) for c in candidates])):
+                c["rs_rating"] = r
+                c["base_bucket"] = base_breakout.bucket(c, self.base_cfg)
+            if self.base_cfg["mode"] in ("rank", "only"):
+                candidates = base_breakout.order(candidates, self.base_cfg)
         selected = candidates[: self.top_n]
         picked = {c["symbol"] for c in selected}
         self.last_report = {
             "updated": time.time(), "mode": self.score_mode, "timeframe": self.timeframe,
             "benchmark": benchmark, "benchmark_return_pct": bench_ret,
             "rs_lookback": int(self.score_cfg["rs_lookback"]),
-            "ranked_by": "score" if self.score_mode == "rank" else "atr_pct",
+            "ranked_by": ("base_stage" if self.base_cfg["mode"] in ("rank", "only")
+                          else "score" if self.score_mode == "rank" else "atr_pct"),
+            "base_mode": self.base_cfg["mode"],
+            "base_keep": self.base_cfg["keep"] if base_on else None,
             "universe": len(universe), "top_n": self.top_n, "sources": self.sources,
             "candidates": [{**c, "picked": c["symbol"] in picked} for c in candidates[:50]],
         }

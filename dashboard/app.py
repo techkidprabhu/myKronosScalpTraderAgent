@@ -2604,6 +2604,8 @@ def _code_defaults() -> dict:
     out.update({f"screener.focus.{k}": v for k, v in _focus.DEFAULTS.items()})
     from src import cpr as _cpr
     out.update({f"cpr.{k}": v for k, v in _cpr.DEFAULTS.items()})
+    from src import base_breakout as _bb
+    out.update({f"screener.base.{k}": v for k, v in _bb.DEFAULTS.items()})
     return out
 
 

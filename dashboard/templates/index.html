@@ -434,10 +434,13 @@
         <div class="scr-wrap tk-tall"><table class="cc-mini-table scr-table" id="scr-table" data-name="Screener ranking">
           <thead id="scr-head"><tr>
             <th>#</th><th>Symbol</th>
-            <th title="Weighted blend of the three readings, 0 to 100">Score</th>
-            <th title="Return over the lookback minus the benchmark's return">Rel. strength</th>
-            <th title="Recent volume vs the usual. 1.0 = normal">Rel. volume</th>
-            <th title="How tight the Bollinger bands are vs this symbol's own history. 100 = tightest">Squeeze</th>
+            <th class="scr-base" hidden title="Base-and-breakout stage on DAILY candles">Daily stage</th>
+            <th class="scr-base" hidden title="The base's highest close, and how far the last close is from it">Pivot</th>
+            <th class="scr-base" hidden title="Relative strength rating 1-99 against the other screened symbols (40% last 3 months, 20% each 6, 9, 12 months)">RS</th>
+            <th class="scr-sc" title="Weighted blend of the three readings, 0 to 100">Score</th>
+            <th class="scr-sc" title="Return over the lookback minus the benchmark's return">Rel. strength</th>
+            <th class="scr-sc" title="Recent volume vs the usual. 1.0 = normal">Rel. volume</th>
+            <th class="scr-sc" title="How tight the Bollinger bands are vs this symbol's own history. 100 = tightest">Squeeze</th>
             <th title="Average true range as % of price">ATR %</th>
             <th>Scanned</th>
             <th id="scr-from-h" hidden>From</th>
@@ -4390,7 +4393,9 @@
     function renderIG24(r, live) {
       const head = document.getElementById("scr-head");
       if (!SCR_HEAD_DEFAULT) SCR_HEAD_DEFAULT = head.innerHTML;
+      const baseOn = r.base_mode && r.base_mode !== "off";
       head.innerHTML = `<tr><th>#</th><th>Market</th><th>Type</th>
+        ${baseOn ? `<th title="Base-and-breakout stage on DAILY candles (top ${r.base_check_top} markets by score are checked)">Daily stage</th><th title="The base's highest close, and how far the price is from it">Pivot</th>` : ""}
         <th title="How much it moves for what it costs (range / spread), and how far it has moved today. 0 to 100">Score</th>
         <th title="Bid-offer spread as % of price - the cost of a round trip">Spread</th>
         <th title="Today's high - low as % of price">Range</th><th>Today</th><th>Status</th><th>Streamed</th></tr>`;
@@ -4398,7 +4403,8 @@
       const signed = v => v === null || v === undefined ? "–" : (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(2) + "%";
       const classes = (r.classes || []).map(c => IG_CLASS[c] || c).join(", ");
       document.getElementById("scr-title").textContent = "24-hour markets";
-      document.getElementById("scr-mode").textContent = `· IG ${classes}`;
+      document.getElementById("scr-mode").textContent = `· IG ${classes}` +
+        (r.ranked_by === "base_stage" ? ` · picking ${r.base_mode === "only" ? "only" : "first"}: ${baseKeepText(r)}` : "");
       const n = (r.candidates || []).filter(c => c.picked).length;
       const disc = r.discovering ? ` · finding IG's markets: ${r.discovering.nodes} pages read, ${r.discovering.markets} markets so far` : "";
       const now = Date.now() / 1000;
@@ -4423,6 +4429,7 @@
           <td class="cc-muted">${i + 1}</td>
           <td><span class="mono">${esc(c.name || c.symbol)}</span><div class="cc-muted mono" style="font-size:11px">${esc(c.symbol)}</div></td>
           <td>${esc(IG_CLASS[c.class] || c.class || "–")}</td>
+          ${baseOn ? `<td>${baseStageCell(c)}</td><td class="mono">${basePivotCell(c)}</td>` : ""}
           <td>${c.score === undefined || c.score === null ? "–" : `<div class="scr-score"><span class="mono">${num(c.score, 0)}</span><span class="scr-bar"><i style="width:${Math.max(0, Math.min(100, c.score))}%"></i></span></div>`}</td>
           <td class="mono">${num(c.spread_pct, 3)}%</td>
           <td class="mono">${num(c.range_pct, 2)}%</td>
@@ -4437,6 +4444,22 @@
         "Each trade is closed before its own market's daily or weekend close. The score only chooses which markets are scanned; patterns, Kronos (or your skill file) and the risk rules decide trades.";
     }
 
+    const BASE_STAGE = { fresh_breakout: ["Fresh breakout", "tm-ready"], forming_near: ["Forming, near pivot", "tm-ready"], forming: ["Forming", ""],
+                         climbing: ["Climbing", ""], played_out: ["Played out", "scr-faded"], none: ["No base", ""] };
+    function baseStageCell(c) {
+      if (!c.stage) return '<span class="cc-muted">–</span>';
+      const [label, cls] = BASE_STAGE[c.base_bucket || c.stage] || [c.stage, ""];
+      const warn = [c.failed_poke ? "failed poke" : "", c.squats ? `${c.squats} squat${c.squats === 1 ? "" : "s"}` : ""].filter(Boolean).join(", ");
+      const age = c.days_since_breakout != null ? `${c.days_since_breakout}d ago` : c.base_days ? `${c.base_days}-day base` : "";
+      return `<span class="tm-pill ${cls}" style="white-space:nowrap">${esc(label)}</span><div class="cc-muted">${age}${warn ? ` · ${esc(warn)}` : ""}</div>`;
+    }
+    function basePivotCell(c) {
+      if (c.pivot == null) return "–";
+      const d = c.pivot_distance_pct;
+      return `${Number(c.pivot).toFixed(Math.abs(c.pivot) >= 100 ? 2 : 4)}${d == null ? "" : `<div class="${d > 0 ? "cc-pos" : d < 0 ? "cc-neg" : ""}">${d > 0 ? "+" : d < 0 ? "−" : ""}${Math.abs(d).toFixed(1)}%</div>`}`;
+    }
+    const baseKeepText = r => (r.base_keep || []).map(k => (BASE_STAGE[k] || [k])[0].toLowerCase()).join(", ");
+
     async function loadScreenerReport() {
       const card = document.getElementById("scr-card");
       try {
@@ -4447,11 +4470,13 @@
         document.getElementById("scr-stream").hidden = true;
         if (SCR_HEAD_DEFAULT) document.getElementById("scr-head").innerHTML = SCR_HEAD_DEFAULT;
         const hasSources = r && r.sources && r.sources.length;
-        if (!r || !r.candidates || !r.candidates.length || (r.mode === "disabled" && !hasSources)) { card.hidden = true; return; }
+        const baseOn = r && r.base_mode && r.base_mode !== "off";
+        if (!r || !r.candidates || !r.candidates.length || (r.mode === "disabled" && !hasSources && !baseOn)) { card.hidden = true; return; }
         const num = (v, dp = 1, suffix = "") => v === null || v === undefined ? "–" : Number(v).toFixed(dp) + suffix;
         const signed = v => v === null || v === undefined ? "–" : (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(1) + "%";
         const cls = v => v > 0 ? "cc-pos" : v < 0 ? "cc-neg" : "";
-        document.getElementById("scr-mode").textContent = r.mode === "rank" ? "· picking by score"
+        document.getElementById("scr-mode").textContent = r.ranked_by === "base_stage" ? `· picking ${r.base_mode === "only" ? "only" : "first"}: ${baseKeepText(r)}`
+          : r.mode === "rank" ? "· picking by score"
           : r.mode === "log" ? "· log only, still picking by ATR %" : "· picking by ATR %";
         document.getElementById("scr-sub").textContent =
           `${r.candidates.length} passed the filters of ${r.universe} · ${r.timeframe} bars · updated ${fmtTime(r.updated)}`;
@@ -4459,21 +4484,24 @@
           <tr class="${c.picked ? "scr-picked" : ""}">
             <td class="cc-muted">${i + 1}</td>
             <td class="mono">${esc(c.symbol)}</td>
-            <td><div class="scr-score"><span class="mono">${num(c.score, 0)}</span><span class="scr-bar"><i style="width:${Math.max(0, Math.min(100, c.score || 0))}%"></i></span></div></td>
-            <td class="mono ${cls(c.relative_strength)}">${signed(c.relative_strength)}</td>
-            <td class="mono">${num(c.relative_volume, 2, "×")}</td>
-            <td class="mono">${num(c.squeeze, 0)}</td>
+            ${baseOn ? `<td>${baseStageCell(c)}</td><td class="mono">${basePivotCell(c)}</td><td class="mono">${c.rs_rating == null ? "–" : c.rs_rating}</td>` : ""}
+            <td class="scr-sc"><div class="scr-score"><span class="mono">${num(c.score, 0)}</span><span class="scr-bar"><i style="width:${Math.max(0, Math.min(100, c.score || 0))}%"></i></span></div></td>
+            <td class="scr-sc mono ${cls(c.relative_strength)}">${signed(c.relative_strength)}</td>
+            <td class="scr-sc mono">${num(c.relative_volume, 2, "×")}</td>
+            <td class="scr-sc mono">${num(c.squeeze, 0)}</td>
             <td class="mono">${num(c.atr_pct, 2, "%")}</td>
             <td>${c.picked ? "Yes" : '<span class="cc-muted">No</span>'}</td>
             ${hasSources ? `<td class="cc-muted">${esc((c.sources || []).map(s => SOURCE_LABELS[s] || s).join(", ") || "–")}</td>` : ""}
           </tr>`).join("");
         document.getElementById("scr-from-h").hidden = !hasSources;
+        document.querySelectorAll("#scr-card .scr-base").forEach(th => { th.hidden = !baseOn; });
         document.querySelector("#scr-card .scr-table").classList.toggle("scr-noscore", r.mode === "disabled");
         document.getElementById("scr-note").textContent =
           (hasSources ? `Started from moomoo lists: ${r.sources.map(s => SOURCE_LABELS[s] || s).join(", ")}. ` : "") +
           (r.benchmark ? `Relative strength is over ${r.rs_lookback} bars vs ${r.benchmark}` +
             (r.benchmark_return_pct === null || r.benchmark_return_pct === undefined ? " (benchmark unavailable, plain return shown)" : ` (${signed(r.benchmark_return_pct)})`) + ". " : "") +
-          "The score only chooses which symbols are scanned. Patterns, indicators, Kronos and the risk rules decide trades as before.";
+          (baseOn ? "The daily stage is from daily candles: a base is a sideways pause after a rise, the pivot its highest close, a close above it a breakout. Entries are still found on the scalping candles. RS is against the other screened symbols. " : "") +
+          "The ranking only chooses which symbols are scanned. Patterns, indicators, Kronos and the risk rules decide trades as before.";
         card.hidden = false;
       } catch (e) { card.hidden = true; }
     }

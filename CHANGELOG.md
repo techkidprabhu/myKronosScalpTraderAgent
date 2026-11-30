@@ -16,6 +16,23 @@ that heading to the new version and date, and tag the commit
 ## [Unreleased]
 
 ### Added
+- **Daily base-and-breakout pre-filter** (`screener.base.mode`, off by default;
+  Settings -> Universe & screener). Each screened symbol gets a stage from its
+  DAILY candles - Forming (a sideways pause after a rise, below its pivot =
+  the base's highest close), Fresh breakout (closed above the pivot within 5
+  sessions), Climbing, Played out - with squats and failed pokes flagged and,
+  for stocks, an RS rating (1-99). `log` shows it on the ranking card, `rank`
+  watches fresh breakouts and bases near their pivot first, `only` watches
+  just those; entries are still found on the scalping candles. On IG only the
+  top 20 markets by the IG score are checked, without RS. Daily candles are
+  kept in the database (shared with CPR): one full download per symbol, then
+  5 candles a day.
+
+### Fixed
+- Stock ranking card: hiding the score columns no longer depends on column
+  position.
+
+### Added
 - **CPR levels and scorecard - step 1, watching only** (`cpr.enabled`, off by
   default; Settings -> CPR levels & scorecard). Once a day the agent stores each
   watched symbol's closed daily candles (the backfill the first time, the last

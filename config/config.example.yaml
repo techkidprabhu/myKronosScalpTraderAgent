@@ -260,6 +260,32 @@ screener:
     weight_squeeze: 25
     min_relative_strength: # rank mode: drop symbols lagging the benchmark by more than this %, e.g. -5
 
+  # Daily base-and-breakout pre-filter (src/base_breakout.py). On DAILY
+  # candles: a base = a sideways pause after a rise, below its highest close;
+  # the pivot = that highest close; a close above it = a breakout. Stages:
+  # Forming / Fresh breakout / Climbing / Played out, plus an RS rating
+  # (stocks only). It decides which symbols are watched; entries still come
+  # from the scalping candles. Daily candles are kept in the database, so a
+  # symbol costs one full download, then 5 candles a day.
+  base:
+    mode: "off"            # off | log (show only) | rank (wanted stages first) | only (keep wanted stages)
+    keep: [fresh_breakout, forming_near]
+    min_rs: 0
+    min_base_days: 10
+    max_base_days: 65
+    max_depth_pct: 25
+    tight_days: 10
+    max_tight_pct: 10
+    min_prior_rise_pct: 20
+    rise_lookback: 60
+    near_pivot_pct: 5
+    fresh_days: 5
+    played_out_pct: 8
+    ma_period: 50
+    history_days: 260      # stocks: a year, for RS
+    ig_check_top: 20       # IG: only the top 20 markets by the IG score are checked
+    ig_history_days: 130   # IG: daily candles per market (no RS on IG)
+
 risk:
   # Max number of concurrent open positions across all symbols
   max_open_positions: 3

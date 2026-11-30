@@ -1396,11 +1396,13 @@ class Orchestrator:
             self.screener = IG24Screener(self.broker, config, open_symbols=lambda: [
                 p["symbol"] for p in self.audit_log.get_active_positions()])
             self.screener_refresh_seconds = float(self.screener.cfg["refresh_minutes"]) * 60
+            self.screener.daily_store = self.audit_log
             self._refresh_symbols_from_screener()
         elif screener_cfg.get("enabled"):
             from src.screener import Screener
             self.screener = Screener(self.broker, config)
             self.screener_refresh_seconds = screener_cfg.get("refresh_interval_minutes", 360) * 60
+            self.screener.daily_store = self.audit_log
             self._refresh_symbols_from_screener()
         else:
             self._set_workers(config.get("symbols", []))
