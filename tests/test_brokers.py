@@ -306,9 +306,11 @@ def test_ig_entries_exits_and_netting(ig):
     assert ig.create_entry("UA.D.AAPL.CASH.IP", "BUY", 2, entry_limit_price=100.123456) == "DEAL-REF2"
     w = [c for c in ig.http.calls if c[1] == "/workingorders/otc"][-1][2]
     assert w["type"] == "LIMIT" and w["level"] == 100.1235
-    ig.place_stop_order("UA.D.AAPL.CASH.IP", "SELL", 2, 99.5)
-    stop = [c for c in ig.http.calls if c[1] == "/workingorders/otc"][-1][2]
-    assert stop["type"] == "STOP" and stop["direction"] == "SELL" and stop["forceOpen"] is False
+    # Stops and targets are set ON the position now (tests/test_ig_attached_exits.py):
+    # with no long AAPL position open there is nothing to set one on.
+    with pytest.raises(BrokerError, match="No open long"):
+        ig.place_stop_order("UA.D.AAPL.CASH.IP", "SELL", 2, 99.5)
+    assert not [c for c in ig.http.calls if c[1] == "/workingorders/otc" and c[2]["type"] == "STOP"]
 
 
 def test_ig_order_state_from_working_orders_positions_and_history(ig):

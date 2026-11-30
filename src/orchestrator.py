@@ -147,6 +147,12 @@ def note_kronos_time(audit_log, ms: float, symbols: int):
         logger.debug("Could not record Kronos timing", exc_info=True)
 
 
+def _order_unknown(exc: Exception) -> bool:
+    """The broker answered that it has no such order (as opposed to a
+    network or server error, where the state is simply unknown)."""
+    return "not found" in str(exc).lower()
+
+
 def kronos_reason(confirmed, confidence, direction: str, threshold: float) -> str:
     """Plain words for a Kronos rejection. Confidence is the share of the
     forecast that moves the signal's way, so 0.00 means Kronos expects the
@@ -998,7 +1004,20 @@ class SymbolWorker:
         for order_id, other_id, reason in ((stop_id, target_id, "stop-loss"), (target_id, stop_id, "target")):
             if not order_id:
                 continue
-            state = self.broker.get_order_state(order_id)
+            try:
+                state = self.broker.get_order_state(order_id)
+            except Exception as exc:  # noqa: BLE001
+                if not _order_unknown(exc):
+                    raise                     # a network error etc.: try again next cycle
+                # An order the broker says it doesn't know (gone from its
+                # history, from an older version...). Treat it as gone so the
+                # software stop, the time stop and re-arming still run -
+                # before this, one unknown id stopped every check on the
+                # position and left trades open for days.
+                logger.warning("%s: exit order %s is unknown to the broker (%s) - treating it as gone",
+                               self.symbol, order_id, exc)
+                dead.add(order_id)
+                continue
             if state["filled"] > 0 and not state["active"]:
                 if other_id:
                     self._cancel_quietly(other_id)
@@ -1126,7 +1145,13 @@ class SymbolWorker:
             self._cancel_quietly(order_id)
             try:
                 state = self._settled_state(order_id)
-            except Exception:
+            except Exception as exc:
+                if _order_unknown(exc):
+                    # The broker doesn't know it, so nothing can fill through
+                    # it; the close below is capped at what is actually held.
+                    logger.warning("%s: exit order %s is unknown to the broker - closing without it",
+                                   self.symbol, order_id)
+                    continue
                 logger.exception("Could not re-check order %s for %s", order_id, self.symbol)
                 self._mark_closing(reason)
                 return  # unknown state - try again next cycle rather than risk a double sell
@@ -1643,7 +1668,19 @@ class Orchestrator:
         managed_ids = {str(r[k]) for r in rows
                        for k in ("entry_order_id", "stop_order_id", "target_order_id") if r.get(k)}
         try:
-            held = {base(p["symbol"]): p for p in self.broker.get_open_positions() if p["quantity"]}
+            held: dict = {}
+            for p in self.broker.get_open_positions():
+                if not p["quantity"]:
+                    continue
+                key = base(p["symbol"])
+                if key in held:           # IG keeps every deal separate: add them up
+                    h = held[key]
+                    h["quantity"] = size_num(h["quantity"] + p["quantity"])
+                    h["deals"] = h.get("deals", 1) + 1
+                    if h.get("unrealized_pnl") is not None and p.get("unrealized_pnl") is not None:
+                        h["unrealized_pnl"] += p["unrealized_pnl"]
+                else:
+                    held[key] = {**p, "deals": 1}
             orders = [o for o in self.broker.get_open_orders() if str(o["id"]) not in managed_ids]
         except Exception:
             logger.exception("Broker reconciliation failed")
@@ -1652,14 +1689,19 @@ class Orchestrator:
         recent = self.audit_log.get_kv(RECENT_CLOSES_KEY, {}) or {}
         positions = [
             {"symbol": p["symbol"], "quantity": p["quantity"], "average_cost": p.get("average_cost"),
-             "market_price": p.get("market_price"), "unrealized_pnl": p.get("unrealized_pnl")}
+             "market_price": p.get("market_price"), "unrealized_pnl": p.get("unrealized_pnl"),
+             "deals": p.get("deals", 1)}
             for key, p in sorted(held.items())
             if key not in tracked and now - float(recent.get(key, 0)) > RECENT_CLOSE_GRACE_SECONDS
         ]
+        # Every working order the agent isn't tracking - on a symbol it trades
+        # too: a stop or target left over from an earlier trade there would
+        # open a NEW position when it fires.
         stray_orders = [
             {"id": o["id"], "symbol": o["symbol"], "action": o.get("action"), "quantity": o.get("quantity"),
-             "status": o.get("status")}
-            for o in orders if base(o["symbol"]) not in tracked
+             "status": o.get("status"), "order_type": o.get("order_type"),
+             "tracked_symbol": base(o["symbol"]) in tracked}
+            for o in orders
         ]
         self.audit_log.set_kv(UNMANAGED_KEY, {"ts": now, "positions": positions, "orders": stray_orders})
 
@@ -1671,7 +1713,8 @@ class Orchestrator:
             for p in positions:
                 if base(p["symbol"]) in new:
                     side = "LONG" if p["quantity"] > 0 else "SHORT"
-                    detail.append(f"{p['symbol']} {side} {abs(p['quantity']):g}")
+                    many = f" in {p['deals']} deals" if p.get("deals", 1) > 1 else ""
+                    detail.append(f"{p['symbol']} {side} {abs(p['quantity']):g}{many}")
             for o in stray_orders:
                 if base(o["symbol"]) in new:
                     detail.append(f"{o['symbol']} order {o['id']} ({o.get('action')})")

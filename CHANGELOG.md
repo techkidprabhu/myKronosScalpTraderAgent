@@ -15,6 +15,23 @@ that heading to the new version and date, and tag the commit
 
 ## [Unreleased]
 
+### Fixed
+- **IG: leftover exit orders opened new positions.** Stops and targets were
+  separate IG working orders, not tied to the position. When a trade closed
+  another way (time stop, target, manual close), the leftover order later
+  fired and OPENED a position the other way - on 24-25 Nov this left ten
+  orphan deals (7 USD/SGD longs, 3 Euro Stoxx shorts). Stops and targets are
+  now set ON the position (its stop and limit levels), so IG removes them with
+  it. Trades saved before this keep their old orders and are handled as before.
+- **An exit order the broker no longer knew stopped every check on a trade.**
+  One unknown order id raised an error before the stop, the 30-minute time
+  stop and re-arming ran, every cycle - Oil, DAX and ASX 200 sat open for a
+  week. An order the broker says it doesn't know is now treated as gone; a
+  network error still waits for the next cycle.
+- **The unmanaged alert undercounted IG.** IG keeps each deal separate; the
+  alert kept one per market. It now adds every deal up ("LONG 3.5 in 7
+  deals") and lists stray working orders on markets the agent trades too.
+
 ### Added
 - **Daily base-and-breakout pre-filter** (`screener.base.mode`, off by default;
   Settings -> Universe & screener). Each screened symbol gets a stage from its
