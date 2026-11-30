@@ -148,6 +148,16 @@ class AuditLog:
         self.conn.commit()
         return len(rows)
 
+    def get_daily_bars(self, symbol: str, n: int):
+        """The last `n` stored daily candles, oldest first, indexed by day."""
+        import pandas as pd
+        rows = self.conn.execute(
+            "SELECT day, open, high, low, close FROM daily_bars WHERE symbol = ? ORDER BY day DESC LIMIT ?",
+            (symbol, int(n))).fetchall()
+        df = pd.DataFrame(rows[::-1], columns=["day", "open", "high", "low", "close"])
+        df.index = pd.to_datetime(df.pop("day"))
+        return df
+
     def daily_bar_count(self, symbol: str) -> int:
         return int(self.conn.execute("SELECT COUNT(*) FROM daily_bars WHERE symbol = ?", (symbol,)).fetchone()[0])
 
