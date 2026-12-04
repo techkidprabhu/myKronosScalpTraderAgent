@@ -46,6 +46,19 @@ DEFAULT_BENCHMARKS = {
     "BSE": [("NSE.NIFTYBEES", "Nifty 50"), ("NSE.BANKBEES", "Bank Nifty")],
 }
 
+# IG quotes index CFDs by epic, not ETF tickers, and the same set fits every
+# IG market (US, HK, SG, around the clock "IG24"). Override with
+# sentiment.benchmarks.IG (or the market's own key).
+IG_BENCHMARKS = [("IX.D.SPTRD.IGT.IP", "US 500"), ("IX.D.NASDAQ.IGT.IP", "US Tech 100"),
+                 ("IX.D.DAX.IGM.IP", "Germany 40"), ("IX.D.HANGSENG.IGM.IP", "Hang Seng")]
+
+# Brokers whose price history is rationed (IG: 10,000 candles a week): the
+# AGENT stores the benchmarks' daily candles once a day (daily_bars table,
+# shared with CPR and the base screen) and the dashboard reads them from
+# there, instead of asking the broker for 250 candles every refresh.
+STORED_DAILY_BROKERS = ("ig",)
+STORED_DAILY_BARS = 140           # +1 asked for today's candle stays under IG's 150 cap
+
 DEFAULTS = {
     "enabled": True,
     "timeframe": "DAY",        # daily candles = the market's trend; MIN_15 / HOUR_1 for intraday mood
@@ -63,8 +76,14 @@ def settings(cfg: dict | None) -> dict:
     return {**DEFAULTS, **((cfg or {}).get("sentiment") or {})}
 
 
-def benchmarks_for(market: str, s: dict) -> list[tuple[str, str]]:
+def uses_stored_daily(broker: str | None, s: dict) -> bool:
+    return (broker or "").lower() in STORED_DAILY_BROKERS and str(s.get("timeframe", "DAY")).upper() == "DAY"
+
+
+def benchmarks_for(market: str, s: dict, broker: str | None = None) -> list[tuple[str, str]]:
     custom = (s.get("benchmarks") or {}).get(market)
+    if not custom and (broker or "").lower() == "ig":
+        custom = (s.get("benchmarks") or {}).get("IG") or [{"symbol": sym, "name": n} for sym, n in IG_BENCHMARKS]
     if custom:
         out = []
         for b in custom:

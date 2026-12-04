@@ -16,6 +16,19 @@ that heading to the new version and date, and tag the commit
 ## [Unreleased]
 
 ### Fixed
+- **Market sentiment showed no data on IG.** The meter had benchmarks only for
+  stock markets (ETF tickers like US.SPY) and none for IG's around-the-clock
+  market "IG24". IG now gets index CFDs: US 500, US Tech 100, Germany 40 and
+  Hang Seng (override with `sentiment.benchmarks.IG`). To spare IG's weekly
+  history allowance, the agent stores their daily candles once a day (one
+  download, then 5 candles a day) and the dashboard reads them from the
+  database; breadth on IG uses only candles already stored (CPR / base
+  screen) instead of asking IG for 15 symbols every 15 minutes.
+- Daily-candle store: the first download asks for one extra candle (the
+  broker's answer includes today's unfinished one), so a symbol is not
+  downloaded in full again every day.
+
+### Fixed
 - **Leftover pending entries could never be cleared.** A limit entry whose
   order no longer existed at the broker (expired, deleted by hand) made the
   fill check fail every cycle, blocked new trades on that symbol, and the

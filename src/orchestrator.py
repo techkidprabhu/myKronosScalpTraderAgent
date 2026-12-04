@@ -33,6 +33,8 @@ import pandas as pd
 
 from src import market_calendar as cal
 from src import cpr
+from src import base_breakout
+from src import sentiment
 from src.audit_log import AuditLog
 from src import indicator_gate
 from src import rules as rules_gate
@@ -1924,6 +1926,7 @@ class Orchestrator:
         self.flat_by_close()
         self._publish_broker_mirror(now)
         self._collect_daily_bars(now)
+        self._collect_sentiment_bars(now)
 
     CPR_CHECK_SECONDS = 300      # how often to look for symbols still needing today's daily candles
     CPR_SYMBOLS_PER_CHECK = 4    # protects the broker's per-minute request allowance
@@ -1960,6 +1963,31 @@ class Orchestrator:
             except Exception as exc:  # noqa: BLE001 - logged; tried again in an hour
                 failed[w.symbol] = now
                 logger.warning("CPR: no daily candles for %s: %s", w.symbol, exc)
+
+    def _collect_sentiment_bars(self, now: float):
+        """IG (rationed history): keep the sentiment meter's benchmark daily
+        candles in the database - one full download, then 5 candles a day
+        per benchmark - so the dashboard never asks IG for them."""
+        s = sentiment.settings(self.config)
+        broker = getattr(self.broker, "name", "")
+        if not s.get("enabled", True) or not sentiment.uses_stored_daily(broker, s):
+            return
+        if now - getattr(self, "_sentiment_check", 0.0) < self.CPR_CHECK_SECONDS:
+            return
+        self._sentiment_check = now
+        if getattr(self, "_sentiment_hist", None) is None:
+            self._sentiment_hist = base_breakout.DailyHistory(self.broker, self.audit_log)
+        failed = getattr(self, "_sentiment_failed", {})
+        self._sentiment_failed = failed
+        for symbol, _ in sentiment.benchmarks_for(str(getattr(self.broker, "market", "")), s, broker=broker):
+            if now - failed.get(symbol, 0.0) < self.CPR_RETRY_SECONDS:
+                continue
+            try:
+                self._sentiment_hist.get(symbol, sentiment.STORED_DAILY_BARS)
+                failed.pop(symbol, None)
+            except Exception as exc:  # noqa: BLE001 - tried again in an hour
+                failed[symbol] = now
+                logger.warning("Sentiment: no daily candles for %s: %s", symbol, exc)
 
     def _publish_broker_mirror(self, now: float):
         """IG only: the dashboard and the agent share IG's request allowance,

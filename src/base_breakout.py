@@ -247,7 +247,9 @@ class DailyHistory:
         if hit and hit[0] == today:
             return hit[1]
         have = self.store.daily_bar_count(symbol) if self.store is not None else 0
-        ask = self.REFRESH_DAYS if have >= n else n
+        # +1: the broker's answer includes today's unfinished candle, which
+        # is dropped - asking for n would store n-1 and re-download daily.
+        ask = self.REFRESH_DAYS if have >= n else n + 1
         df = drop_unclosed_bar(bars_to_df(self.broker.get_historical_bars(symbol, "DAY", ask)), "DAY")
         if self.store is not None:
             self.store.upsert_daily_bars(symbol, df)

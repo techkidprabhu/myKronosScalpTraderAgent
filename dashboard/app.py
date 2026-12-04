@@ -1797,14 +1797,46 @@ def _sentiment_bars(client, symbol: str, timeframe: str, count: int) -> pd.DataF
     return bars_to_df(client.get_historical_bars(symbol, timeframe, count))
 
 
+def _stored_daily(symbols: list[str], n: int) -> dict:
+    """Daily candles the agent stored (daily_bars), {symbol: DataFrame}."""
+    out: dict = {}
+    try:
+        conn = get_db()
+    except sqlite3.Error:
+        return out
+    try:
+        for sym in symbols:
+            try:
+                rows = conn.execute("SELECT day, open, high, low, close FROM daily_bars WHERE symbol = ? "
+                                    "ORDER BY day DESC LIMIT ?", (sym, int(n))).fetchall()
+            except sqlite3.OperationalError:
+                return out                                 # the agent hasn't created the table yet
+            if rows:
+                df = pd.DataFrame([dict(r) for r in rows[::-1]])
+                df.index = pd.to_datetime(df.pop("day"))
+                out[sym] = df
+    finally:
+        conn.close()
+    return out
+
+
 def _compute_sentiment(spec, cfg: dict, s: dict, client) -> dict:
     tf = s["timeframe"]
     market = (client.market or _spec_market(spec)).upper()
+    broker = getattr(client, "name", "") or spec.name
     intraday = tf in indicator_gate.INTRADAY_TIMEFRAMES
+    stored = sentiment.uses_stored_daily(broker, s)
+    marks = sentiment.benchmarks_for(market, s, broker=broker)
+    daily = _stored_daily([sym for sym, _ in marks], sentiment.STORED_DAILY_BARS) if stored else {}
     results = []
-    for symbol, name in sentiment.benchmarks_for(market, s):
+    for symbol, name in marks:
         try:
-            df = _sentiment_bars(client, symbol, tf, int(s["lookback_bars"]))
+            if stored:
+                df = daily.get(symbol)
+                if df is None:
+                    raise ValueError("waiting for the agent to store its daily candles (it checks every 5 minutes)")
+            else:
+                df = _sentiment_bars(client, symbol, tf, int(s["lookback_bars"]))
             r = sentiment.classify(df, adx_trend=float(s["adx_trend"]), slope_min_pct=float(s["slope_min_pct"]),
                                    stable_bb_percentile=float(s["stable_bb_percentile"]), intraday=intraday)
         except Exception as exc:  # noqa: BLE001 - one bad symbol mustn't hide the others
@@ -1814,14 +1846,21 @@ def _compute_sentiment(spec, cfg: dict, s: dict, client) -> dict:
     breadth = None
     n = int(s.get("breadth_symbols") or 0)
     if n > 0:
-        frames = {}
-        for item in active_symbols(cfg)["symbols"][:n]:
-            try:
-                frames[item["symbol"]] = _sentiment_bars(client, item["symbol"], tf, 80)
-            except Exception:  # noqa: BLE001
-                continue
+        syms = [item["symbol"] for item in active_symbols(cfg)["symbols"][:n]]
+        if stored:
+            # Only what the agent has stored (CPR / base screen); never a
+            # fresh IG request per symbol per refresh.
+            frames = _stored_daily(syms, 80)
+        else:
+            frames = {}
+            for sym in syms:
+                try:
+                    frames[sym] = _sentiment_bars(client, sym, tf, 80)
+                except Exception:  # noqa: BLE001
+                    continue
         breadth = sentiment.breadth(frames)
     return {"enabled": True, "broker": spec.name, "source": spec.label, "market": market, "timeframe": tf,
+            "data_from": "daily candles the agent stores (to spare IG's weekly history allowance)" if stored else None,
             "overall": sentiment.overall(results), "benchmarks": results, "breadth": breadth,
             "updated": time.time(), "refresh_seconds": int(float(s["refresh_minutes"]) * 60)}
 

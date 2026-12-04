@@ -163,3 +163,63 @@ def test_api_broker_offline_keeps_last_reading(client, monkeypatch):
     monkeypatch.setattr(dash, "_sentiment_cache", {})
     d = client.get("/api/sentiment", headers=AUTH).get_json()
     assert d["enabled"] is True and "overall" not in d and d["error"]
+
+
+# ---------------------------------------------------------------- IG (5 Dec 2026)
+
+def test_ig_gets_index_cfd_benchmarks_for_every_ig_market():
+    s = sentiment.settings({})
+    for market in ("IG24", "US", "HK"):
+        assert [b[0] for b in sentiment.benchmarks_for(market, s, broker="ig")] == \
+            ["IX.D.SPTRD.IGT.IP", "IX.D.NASDAQ.IGT.IP", "IX.D.DAX.IGM.IP", "IX.D.HANGSENG.IGM.IP"]
+    assert sentiment.benchmarks_for("IG24", s) == []                       # before: no IG24 entry = "no data"
+    own = sentiment.settings({"sentiment": {"benchmarks": {"IG": ["IX.D.FTSE.DAILY.IP"]}}})
+    assert sentiment.benchmarks_for("IG24", own, broker="ig") == [("IX.D.FTSE.DAILY.IP", "IX.D.FTSE.DAILY.IP")]
+    assert sentiment.uses_stored_daily("ig", s) and not sentiment.uses_stored_daily("moomoo", s)
+    assert not sentiment.uses_stored_daily("ig", {**s, "timeframe": "HOUR_1"})
+
+
+class IGSentBroker(SentBroker):
+    market, name = "IG24", "ig"
+
+
+def test_ig_meter_reads_the_agents_stored_daily_candles_not_ig(client, monkeypatch):
+    broker = IGSentBroker()
+    monkeypatch.setattr(dash, "get_broker", lambda: broker)
+    a = AuditLog(str(dash.DB_PATH))
+    a.upsert_daily_bars("IX.D.SPTRD.IGT.IP", frame(*SERIES["up"]))
+    a.upsert_daily_bars("IX.D.NASDAQ.IGT.IP", frame(*SERIES["choppy"]))
+    a.upsert_daily_bars("US.AAPL", frame(*SERIES["up"]))                  # stored by CPR: used for breadth
+    d = client.get("/api/sentiment", headers=AUTH).get_json()
+    by = {b["symbol"]: b for b in d["benchmarks"]}
+    assert by["IX.D.SPTRD.IGT.IP"]["regime"] == "Up trend"
+    assert "waiting for the agent" in by["IX.D.DAX.IGM.IP"]["error"]
+    assert d["breadth"]["of"] == 1 and d["data_from"]
+    assert broker.calls == []                                              # nothing asked of IG
+
+
+def test_agent_keeps_the_ig_benchmarks_daily_candles(tmp_path):
+    import time as _t
+    from types import SimpleNamespace
+    from src.orchestrator import Orchestrator
+    asked = []
+
+    def bars(sym, tf, n):
+        asked.append((sym, tf, n))
+        df = frame(*SERIES["up"]).tail(n)
+        return pd.DataFrame({"time": df.index.astype("datetime64[ns]").astype("int64") // 10**6,
+                             **{c: df[c].to_numpy() for c in ("open", "high", "low", "close", "volume")}})
+    o = Orchestrator.__new__(Orchestrator)
+    o.config = {"sentiment": {"enabled": True, "timeframe": "DAY"}}
+    o.audit_log = AuditLog(str(tmp_path / "a.db"))
+    o.broker = SimpleNamespace(name="ig", market="IG24", get_historical_bars=bars)
+    now = _t.time()
+    o._collect_sentiment_bars(now)
+    assert asked == [(s, "DAY", 141) for s, _ in sentiment.IG_BENCHMARKS]
+    assert o.audit_log.daily_bar_count("IX.D.DAX.IGM.IP") >= 140
+    o._collect_sentiment_bars(now + 600)
+    assert len(asked) == 4                                                 # once a day
+    o.broker = SimpleNamespace(name="moomoo", market="US", get_historical_bars=bars)
+    o._sentiment_check = 0
+    o._collect_sentiment_bars(now + 1200)
+    assert len(asked) == 4                                                 # other brokers: dashboard reads live
