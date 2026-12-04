@@ -199,3 +199,38 @@ def test_a_software_exit_on_ig_closes_instead_of_waiting_forever(igp, tmp_path, 
     igp.close_position = lambda sym, d, q: (closed.append((sym, d, q)), igp.http.positions.clear(), "C1")[-1]
     worker._software_exit(audit.get_active_position("E"), "stop-loss", 98.0)
     assert closed == [("E", "SELL", 2)] and audit.get_active_position("E") is None
+
+
+# ---------------------------------------------------------------- ghost pending entries (4 Dec 2026)
+
+def _ghost(tmp_path, held=0):
+    from tests.test_orchestrator import make_worker
+    broker = FakeBroker()
+    worker, audit, _ = make_worker(tmp_path, broker)
+    audit.record_pending_entry(SYMBOL, "BUY", 1, 100.0, 99.0, 102.0, "GONE1")
+    gone = BrokerError('IG DELETE /workingorders/otc/GONE1 failed (404): '
+                       '{"errorCode":"error.service.delete.working.order.not.found"}')
+    broker.get_order_state = lambda oid: (_ for _ in ()).throw(BrokerError("IG order GONE1 not found"))
+    broker.cancel_order = lambda oid: (_ for _ in ()).throw(gone)
+    broker.get_position_quantity = lambda sym: held
+    return worker, audit
+
+
+def test_a_pending_entry_whose_order_is_gone_is_cleared_when_nothing_is_held(tmp_path):
+    worker, audit = _ghost(tmp_path)
+    worker.monitor_position()                        # before: BrokerError every cycle, row stuck forever
+    assert audit.get_active_position(SYMBOL) is None
+
+
+def test_manual_close_of_such_an_entry_clears_it_instead_of_failing(tmp_path):
+    worker, audit = _ghost(tmp_path)
+    assert "no longer at the broker" in worker.manual_close()
+    assert audit.get_active_position(SYMBOL) is None
+
+
+def test_a_ghost_entry_is_kept_when_the_symbol_is_actually_held(tmp_path):
+    worker, audit = _ghost(tmp_path, held=1)
+    worker.monitor_position()
+    assert audit.get_active_position(SYMBOL)["status"] == "pending_entry"
+    with pytest.raises(RuntimeError, match="is held"):
+        worker.manual_close()
