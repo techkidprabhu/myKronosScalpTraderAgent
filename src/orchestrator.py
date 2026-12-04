@@ -150,7 +150,8 @@ def note_kronos_time(audit_log, ms: float, symbols: int):
 def _order_unknown(exc: Exception) -> bool:
     """The broker answered that it has no such order (as opposed to a
     network or server error, where the state is simply unknown)."""
-    return "not found" in str(exc).lower()
+    text = str(exc).lower()
+    return "not found" in text or "not.found" in text      # IG: error.service.delete.working.order.not.found
 
 
 def kronos_reason(confirmed, confidence, direction: str, threshold: float) -> str:
@@ -883,7 +884,15 @@ class SymbolWorker:
     def manual_close(self) -> str:
         pos = self.audit_log.get_active_position(self.symbol)
         if pos is not None and pos["status"] == "pending_entry":
-            self.broker.cancel_order(pos["entry_order_id"])
+            try:
+                self.broker.cancel_order(pos["entry_order_id"])
+            except Exception as exc:
+                if not _order_unknown(exc):
+                    raise
+                if self._drop_ghost_entry(pos, "cancel"):
+                    return f"entry order {pos['entry_order_id']} was no longer at the broker - leftover record cleared"
+                raise RuntimeError(f"entry order {pos['entry_order_id']} is gone but {self.symbol} is held - "
+                                   "see the unmanaged positions alert") from exc
             self.audit_log.log_snapshot(self.symbol, None, "manual_cancel_entry", {})
             # _check_entry_fill books the outcome (and protects any partial fill).
             return f"entry order {pos['entry_order_id']} cancel requested"
@@ -917,8 +926,34 @@ class SymbolWorker:
         else:
             self._manage_open_position(pos)
 
+    def _drop_ghost_entry(self, pos: dict, where: str) -> bool:
+        """A pending entry whose order the broker no longer has (expired,
+        deleted by hand, from before a restart). With nothing held in the
+        symbol the record is a leftover: clear it, so it stops failing every
+        cycle and stops blocking new trades here. With something held, leave
+        it for the unmanaged-positions check and say so. True = cleared."""
+        held = size_num(self.broker.get_position_quantity(self.symbol))
+        if held:
+            logger.warning("%s: entry order %s is unknown to the broker but %s is held - leaving the record",
+                           self.symbol, pos["entry_order_id"], held)
+            return False
+        self.audit_log.cancel_pending_entry(self.symbol)
+        self._clear_skill_trade()
+        self.audit_log.log_snapshot(self.symbol, None, "entry_gone", {"order": pos["entry_order_id"], "seen_in": where})
+        logger.info("%s: entry order %s no longer at the broker and nothing held - record cleared",
+                    self.symbol, pos["entry_order_id"])
+        self.reporter.send(f"Entry order for <code>{esc(self.symbol)}</code> was no longer at the broker "
+                           f"(nothing held) - its record was cleared")
+        return True
+
     def _check_entry_fill(self, pos: dict):
-        state = self.broker.get_order_state(pos["entry_order_id"])
+        try:
+            state = self.broker.get_order_state(pos["entry_order_id"])
+        except Exception as exc:
+            if not _order_unknown(exc):
+                raise                     # a network error etc.: check again next cycle
+            self._drop_ghost_entry(pos, "fill check")
+            return
 
         if state["active"]:
             # A skill's retest order has its own expiry (max_wait_candles,

@@ -16,6 +16,15 @@ that heading to the new version and date, and tag the commit
 ## [Unreleased]
 
 ### Fixed
+- **Leftover pending entries could never be cleared.** A limit entry whose
+  order no longer existed at the broker (expired, deleted by hand) made the
+  fill check fail every cycle, blocked new trades on that symbol, and the
+  dashboard's Close failed with IG's "working order not found" (AUD/JPY and
+  NZD/USD entries from 24 Nov). When the broker says the order is gone and
+  nothing is held in the symbol, the record is now cleared and reported; if
+  something is held, it is left for the unmanaged-positions check.
+
+### Fixed
 - **IG: software exits never closed, and removed the stop each time** (bug in
   the attached-stops change). To close a trade itself (stop crossed, time
   stop, trailing stop) the agent cancels the stop and target and checks they
