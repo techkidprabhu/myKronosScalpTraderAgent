@@ -30,6 +30,12 @@ SECTIONS = [
                  "Zerodha's free plan, which has no market data. Orders stay with this broker. "
                  "Needs that broker's login in .env; restart to apply"}),
     ]},
+    {"id": "dashboard", "title": "Dashboard", "fields": [
+        ("dashboard.allow_restart", "Allow restarting the agent from the dashboard", "bool", {"scope": "shared",
+         "help": "Shows Restart buttons on the Command Center. The agent stops the way ./start.sh restart "
+                 "stops it (waits up to 20 s for an order in progress) and starts on the code on disk. "
+                 "Takes effect immediately"}),
+    ]},
     {"id": "schedule", "title": "Timeframe & schedule", "fields": [
         ("timeframe", "Candle timeframe", "select", {"options": TIMEFRAMES}),
         ("polling_interval_seconds", "Scan interval (s)", "int", {"min": 10, "max": 3600}),

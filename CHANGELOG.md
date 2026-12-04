@@ -15,6 +15,18 @@ that heading to the new version and date, and tag the commit
 
 ## [Unreleased]
 
+### Added
+- **Restart from the dashboard** (Settings -> Dashboard -> Allow restarting
+  the agent from the dashboard; off by default, takes effect at once). A new
+  Agent card at the top of the Command Center shows the version the agent is
+  running and since when, warns when newer code is on disk, and has Restart
+  agent / Restart agent & dashboard buttons. Each asks first, then runs
+  `./start.sh restart agent|all` in its own session (so it outlives the
+  dashboard), shows progress until the agent reports its new start, and the
+  page reloads itself after a full restart. If the agent isn't back after 2
+  minutes the card shows the end of logs/restart.log.
+- `./start.sh restart agent` / `restart dashboard` restart just one of them.
+
 ### Fixed
 - **Market sentiment showed no data on IG.** The meter had benchmarks only for
   stock markets (ETF tickers like US.SPY) and none for IG's around-the-clock
