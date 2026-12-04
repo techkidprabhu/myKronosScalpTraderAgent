@@ -1840,6 +1840,12 @@ body, .header, .nav-bar, .panel-card, .cc-card, .cc-tile, .pc-card, .ds-box, .me
 /* CPR levels card */
 #cpr-levels .tm-pill { white-space: nowrap; }
 
+/* Agent card: version + restart */
+.ar-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.ar-card.ar-warn { border-color: var(--warn, #d97706); }
+.ar-status { margin: 8px 0 0; font-size: .88rem; }
+.ar-log { margin: 6px 0 0; max-height: 12em; overflow: auto; font-size: 12px; white-space: pre-wrap; }
+
 /* Single-stock focus */
 .fm-now { font-size: .88rem; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 0; overflow-wrap: anywhere; }
 .fm-now > div { flex-basis: 100%; }

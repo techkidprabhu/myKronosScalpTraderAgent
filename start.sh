@@ -159,8 +159,14 @@ case "${1:-start}" in
       *) echo "Usage: ./start.sh stop [agent|dashboard]" >&2; exit 2 ;;
     esac ;;
   restart)
-    stop_one dashboard; stop_one agent || exit 1
-    start_agent; a=$?; start_dashboard; d=$?; [ "$a" -eq 0 ] && [ "$d" -eq 0 ] ;;
+    case "$target" in
+      agent) stop_one agent || exit 1; start_agent ;;
+      dashboard) stop_one dashboard; start_dashboard ;;
+      all)
+        stop_one dashboard; stop_one agent || exit 1
+        start_agent; a=$?; start_dashboard; d=$?; [ "$a" -eq 0 ] && [ "$d" -eq 0 ] ;;
+      *) echo "Usage: ./start.sh restart [agent|dashboard]" >&2; exit 2 ;;
+    esac ;;
   status)    status_one agent; status_one dashboard ;;
   link)      show_link ;;
   finetune)

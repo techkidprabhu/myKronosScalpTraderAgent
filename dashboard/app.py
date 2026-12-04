@@ -5,6 +5,7 @@ import logging
 import os
 import re
 import sqlite3
+import subprocess
 import sys
 import threading
 import time
@@ -2587,6 +2588,81 @@ def get_version():
                     "restart_needed": newer(dash) or newer(agent)})
 
 
+RESTART_STATE = ROOT_DIR / "data" / "restart.json"
+RESTART_LOG = ROOT_DIR / "logs" / "restart.log"
+RESTART_TARGETS = ("agent", "all")
+RESTART_MIN_GAP_SECONDS = 30
+_restart_proc: dict = {"proc": None}
+
+
+def _restart_allowed(cfg: dict | None = None) -> bool:
+    cfg = cfg if cfg is not None else (load_config() or {})
+    return bool((cfg.get("dashboard") or {}).get("allow_restart", False))
+
+
+def _read_restart_state() -> dict:
+    try:
+        return json.loads(RESTART_STATE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _log_tail(path: Path, lines: int = 12) -> list[str]:
+    try:
+        with open(path, "rb") as fh:
+            fh.seek(0, 2)
+            fh.seek(max(0, fh.tell() - 8192))
+            return fh.read().decode("utf-8", "replace").splitlines()[-lines:]
+    except OSError:
+        return []
+
+
+@app.route("/api/restart", methods=["GET", "POST"])
+def api_restart():
+    """Restart the agent (every enabled broker - one process) or the agent
+    and this dashboard, by running ./start.sh restart <target> in its own
+    session so it outlives the dashboard. Off unless dashboard.allow_restart.
+    GET: whether it's allowed, the last request and the restart log's tail."""
+    if request.method == "POST":
+        if not _restart_allowed():
+            return jsonify({"error": "Restarting from the dashboard is off. Turn it on in Settings -> "
+                                     "Dashboard -> Allow restarting the agent from the dashboard"}), 403
+        data = request.get_json(silent=True) or {}
+        target = data.get("target")
+        if target not in RESTART_TARGETS:
+            return jsonify({"error": f"target must be one of {', '.join(RESTART_TARGETS)}"}), 400
+        proc = _restart_proc.get("proc")
+        if proc is not None and proc.poll() is None:
+            return jsonify({"error": "A restart is already running"}), 409
+        last = _read_restart_state()
+        if time.time() - float(last.get("ts") or 0) < RESTART_MIN_GAP_SECONDS:
+            return jsonify({"error": "The agent was restarted moments ago - give it a few seconds"}), 429
+        script = ROOT_DIR / "start.sh"
+        if not script.exists():
+            return jsonify({"error": "start.sh not found next to the dashboard"}), 500
+        RESTART_LOG.parent.mkdir(parents=True, exist_ok=True)
+        RESTART_STATE.parent.mkdir(parents=True, exist_ok=True)
+        now = time.time()
+        with open(RESTART_LOG, "a", encoding="utf-8") as log:
+            log.write(f"\n=== {time.strftime('%Y-%m-%d %H:%M:%S')} restart {target} (from the dashboard) ===\n")
+            log.flush()
+            proc = subprocess.Popen(["bash", str(script), "restart", target], cwd=str(ROOT_DIR),
+                                    stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                                    start_new_session=True)
+        _restart_proc["proc"] = proc
+        state = {"target": target, "ts": now, "pid": proc.pid}
+        RESTART_STATE.write_text(json.dumps(state), encoding="utf-8")
+        logger.warning("Restart of %s requested from the dashboard", "the agent" if target == "agent"
+                       else "the agent and the dashboard")
+        return jsonify({"ok": True, **state}), 202
+    proc = _restart_proc.get("proc")
+    running = proc is not None and proc.poll() is None
+    return jsonify({"allowed": _restart_allowed(), "last": _read_restart_state() or None,
+                    "running": running, "exit_code": None if proc is None or running else proc.returncode,
+                    "dashboard_started": code_version.RUNNING.get("read_at"),
+                    "log_tail": _log_tail(RESTART_LOG)})
+
+
 @app.route("/api/overview", methods=["GET"])
 def get_overview():
     return jsonify(_overview_data())
@@ -2643,6 +2719,7 @@ def _code_defaults() -> dict:
     out.update({f"screener.focus.{k}": v for k, v in _focus.DEFAULTS.items()})
     from src import cpr as _cpr
     out.update({f"cpr.{k}": v for k, v in _cpr.DEFAULTS.items()})
+    out["dashboard.allow_restart"] = False
     from src import base_breakout as _bb
     out.update({f"screener.base.{k}": v for k, v in _bb.DEFAULTS.items()})
     return out

@@ -254,6 +254,20 @@
         <div class="cc-live" id="cc-live"><span class="cc-live-dot"></span><span id="cc-live-text">Connecting…</span></div>
       </section>
 
+      <section class="cc-card ar-card" id="ar-card" aria-labelledby="ar-h">
+        <div class="tm-row">
+          <div class="tm-title">
+            <h2 id="ar-h">Agent</h2>
+            <p class="cc-muted" id="ar-explain">Loading…</p>
+          </div>
+          <div class="ar-actions">
+            <button type="button" class="btn btn-sm" id="ar-agent" onclick="arRestart('agent')" disabled>Restart agent</button>
+            <button type="button" class="btn btn-sm" id="ar-all" onclick="arRestart('all')" disabled>Restart agent &amp; dashboard</button>
+          </div>
+        </div>
+        <p class="ar-status" id="ar-status" role="status" aria-live="polite" hidden></p>
+      </section>
+
       <section class="cc-card tm-card" id="tm-card" aria-labelledby="tm-h">
         <div class="tm-row">
           <div class="tm-title">
@@ -5113,6 +5127,83 @@
     }
     loadFocusMode();
     setInterval(() => { if (!document.hidden) loadFocusMode(); }, 15000);
+
+    // ---- Agent card: version, and restart from the dashboard (dashboard.allow_restart)
+    let arBusy = false;
+    function arAgo(ts) {
+      if (!ts) return "";
+      const m = Math.round((Date.now() / 1000 - ts) / 60);
+      return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
+    }
+    async function loadAgentCard() {
+      if (arBusy) return;
+      let v = {}, r = {};
+      try {
+        const [a, b] = await Promise.all([fetch("/api/version", { cache: "no-store" }), fetch("/api/restart", { cache: "no-store" })]);
+        if (a.ok) v = await a.json();
+        if (b.ok) r = await b.json();
+      } catch (e) { return; }
+      const ag = v.agent || {}, disk = v.on_disk || {};
+      let text = ag.label ? `Running ${esc(ag.label)}, started ${arAgo(ag.read_at)}.` : "The agent hasn't recorded its version yet.";
+      if (v.restart_needed) text += ` <b class="ver-warn-text">Newer code is on disk (${esc(disk.label || "")}) — restart to run it.</b>`;
+      if (!r.allowed) text += ` <span class="cc-muted">Restarting from here is off: Settings → Dashboard.</span>`;
+      document.getElementById("ar-explain").innerHTML = text;
+      document.getElementById("ar-agent").disabled = !r.allowed || r.running;
+      document.getElementById("ar-all").disabled = !r.allowed || r.running;
+      document.getElementById("ar-card").classList.toggle("ar-warn", !!v.restart_needed);
+    }
+    function arStatus(html) {
+      const el = document.getElementById("ar-status");
+      el.hidden = !html; el.innerHTML = html || "";
+    }
+    async function arRestart(target) {
+      const both = target === "all";
+      const ok = await uiConfirm(both ? "Restart the agent and the dashboard?" : "Restart the agent?",
+        "The agent stops the way ./start.sh restart stops it — it waits up to 20 seconds for an order in progress — " +
+        "and starts again on the code on disk. Every enabled broker restarts (they share one process). Open positions " +
+        "stay at the broker with their stops and targets; the agent picks them up when it starts." +
+        (both ? " This page loses its connection and reloads by itself in about 15–30 seconds." : ""),
+        { ok: both ? "Restart both" : "Restart agent", danger: true });
+      if (!ok) return;
+      const before = (await (await fetch("/api/version", { cache: "no-store" })).json().catch(() => ({}))).agent || {};
+      const res = await fetch("/api/restart", { method: "POST", headers: { "Content-Type": "application/json" },
+                                                 body: JSON.stringify({ target }) });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) { uiAlert("Couldn't restart", body.error || "The dashboard refused the restart."); return; }
+      arBusy = true;
+      document.getElementById("ar-agent").disabled = document.getElementById("ar-all").disabled = true;
+      arStatus(`Restarting ${both ? "the agent and the dashboard" : "the agent"}…`);
+      const t0 = Date.now(), asked = body.ts;
+      const tick = async () => {
+        const secs = Math.round((Date.now() - t0) / 1000);
+        try {
+          const v = await (await fetch("/api/version", { cache: "no-store" })).json();
+          const ag = v.agent || {};
+          const dashNew = !both || ((v.dashboard || {}).read_at || 0) > asked;
+          if (dashNew && ag.read_at && ag.read_at > asked && ag.read_at !== before.read_at) {
+            if (both) { location.reload(); return; }
+            arBusy = false;
+            arStatus(`Agent restarted on ${esc(ag.label || "")} after ${secs} s.`);
+            showToast("Agent restarted");
+            loadAgentCard();
+            return;
+          }
+        } catch (e) { /* the dashboard is restarting */ }
+        if (secs > 120) {
+          arBusy = false;
+          let tail = [];
+          try { tail = (await (await fetch("/api/restart", { cache: "no-store" })).json()).log_tail || []; } catch (e) { /* offline */ }
+          arStatus(`The agent hasn't come back after 2 minutes. Last lines of logs/restart.log:<pre class="ar-log">${esc(tail.join("\n"))}</pre>`);
+          loadAgentCard();
+          return;
+        }
+        arStatus(`Restarting ${both ? "the agent and the dashboard" : "the agent"}… ${secs} s`);
+        setTimeout(tick, 2000);
+      };
+      setTimeout(tick, 2500);
+    }
+    loadAgentCard();
+    setInterval(() => { if (!document.hidden) loadAgentCard(); }, 60000);
 
     // ---- CPR step 1: levels + scorecard (read-only)
     function cprNum(v) {
