@@ -165,3 +165,37 @@ def test_a_network_error_is_not_mistaken_for_a_gone_order(tmp_path, monkeypatch)
     with pytest.raises(BrokerError):
         worker.monitor_position()                 # state unknown: nothing closed or re-placed this cycle
     assert broker.placed == [] and audit.get_active_position(SYMBOL) is not None
+
+
+# ---------------------------------------------------------------- cancel = no longer set (4 Dec 2026)
+
+def test_a_cancelled_level_is_cancelled_while_the_position_is_still_open(igp):
+    igp.http.positions = [position("P1", "E", "BUY", 2, 100.0)]
+    stop = igp.place_stop_order("E", "SELL", 2, 99.5)
+    target = igp.place_target_order("E", "SELL", 2, 101.25)
+    igp.cancel_order(stop)
+    assert igp.get_order_state(stop) == {"status": "CANCELLED", "active": False, "quantity": 0,
+                                         "filled": 0, "avg_fill_price": None}
+    assert igp.get_order_state(target)["status"] == "WORKING"     # the other level is untouched
+    puts = len(igp.http.puts)
+    igp.cancel_order(stop)                                         # already off: no second request
+    assert len(igp.http.puts) == puts
+
+
+def test_a_software_exit_on_ig_closes_instead_of_waiting_forever(igp, tmp_path, monkeypatch):
+    """The 4 Dec bug end to end: cancel both levels, see them cancelled,
+    close at market, book the trade."""
+    from tests.test_orchestrator import make_worker
+    monkeypatch.setattr(orch, "is_market_open", lambda market: True)
+    monkeypatch.setattr(orch, "CANCEL_SETTLE_SECONDS", 0)
+    igp.http.positions = [position("P1", "E", "BUY", 2, 100.0, bid=98.0)]
+    stop = igp.place_stop_order("E", "SELL", 2, 99.5)
+    target = igp.place_target_order("E", "SELL", 2, 101.25)
+    worker, audit, _ = make_worker(tmp_path, igp)
+    worker.symbol = "E"
+    audit.record_pending_entry("E", "BUY", 2, 100.0, 99.5, 101.25, "P1")
+    audit.mark_position_open("E", 2, 100.0, stop, target, 99.5, 101.25)
+    closed = []
+    igp.close_position = lambda sym, d, q: (closed.append((sym, d, q)), igp.http.positions.clear(), "C1")[-1]
+    worker._software_exit(audit.get_active_position("E"), "stop-loss", 98.0)
+    assert closed == [("E", "SELL", 2)] and audit.get_active_position("E") is None

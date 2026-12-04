@@ -983,8 +983,10 @@ class IGClient(BrokerClient):
         handle = _handle(order_id)
         if handle:
             kind, ids = handle
+            key = "stop_level" if kind == "STOP" else "limit_level"
             for p in self._open_deals(ids):        # a closed position has nothing left to cancel
-                self._amend(p, **{"stop" if kind == "STOP" else "limit": None})
+                if p.get(key) is not None:         # already off: nothing to send
+                    self._amend(p, **{"stop" if kind == "STOP" else "limit": None})
             return
         self._request("DELETE", f"/workingorders/otc/{order_id}", 2)
 
@@ -1026,11 +1028,19 @@ class IGClient(BrokerClient):
                                         "size": abs(pos["quantity"]), "symbol": pos["symbol"]}
 
     def _attached_state(self, kind: str, ids: list[str]) -> dict:
-        """State of an attached stop/target: working while the position is
-        open; once it has gone, the leg that closed it is FILLED and the
-        other CANCELLED."""
+        """State of an attached stop/target: WORKING while it is set on the
+        open position, CANCELLED once its level has been taken off (the agent
+        cancelled it - e.g. to close the trade itself), and once the position
+        has gone, the leg that closed it is FILLED and the other CANCELLED.
+
+        (Reporting WORKING for a removed level - as the first version did -
+        made every software exit wait forever: it cancelled the stop, saw it
+        "still working", retried next cycle, and never closed the trade.)"""
         open_deals = self._open_deals(ids)
         if open_deals:
+            key = "stop_level" if kind == "STOP" else "limit_level"
+            if all(p.get(key) is None for p in open_deals):
+                return {"status": "CANCELLED", "active": False, "quantity": 0, "filled": 0, "avg_fill_price": None}
             qty = size_num(sum(abs(p["quantity"]) for p in open_deals))
             return {"status": "WORKING", "active": True, "quantity": qty, "filled": 0, "avg_fill_price": None}
         leg, level, size = self._closed_by(tuple(ids))

@@ -16,6 +16,18 @@ that heading to the new version and date, and tag the commit
 ## [Unreleased]
 
 ### Fixed
+- **IG: software exits never closed, and removed the stop each time** (bug in
+  the attached-stops change). To close a trade itself (stop crossed, time
+  stop, trailing stop) the agent cancels the stop and target and checks they
+  are gone before closing at market. A level taken off a still-open position
+  was reported as "still working", so the agent waited, retried next cycle,
+  and never closed - while every retry stripped the stop. Positions sat for
+  days with no stop at IG. A level no longer set on the position now counts
+  as cancelled, so the exit goes through.
+- `requirements.txt`: pandas capped below 3 (pandas 3 changes datetime units;
+  candle times and daily candles come out wrong).
+
+### Fixed
 - **IG: leftover exit orders opened new positions.** Stops and targets were
   separate IG working orders, not tied to the position. When a trade closed
   another way (time stop, target, manual close), the leftover order later
