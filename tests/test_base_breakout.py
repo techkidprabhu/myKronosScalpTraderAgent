@@ -136,7 +136,7 @@ def test_daily_history_fetches_once_a_day_and_then_only_5_days(tmp_path):
     broker, store = DayBroker({"X": d}), AuditLog(str(tmp_path / "a.db"))
     h = bb.DailyHistory(broker, store)
     got = h.get("X", 60)
-    assert broker.asked == [("X", "DAY", 60)] and len(got) == 60          # today's unclosed candle dropped
+    assert broker.asked == [("X", "DAY", 61)] and len(got) == 60          # today's unclosed candle dropped
     assert bb.analyse(got, CFG)["stage"] == "fresh_breakout"
     h.get("X", 60)
     assert len(broker.asked) == 1                                         # same day: cached
@@ -145,7 +145,7 @@ def test_daily_history_fetches_once_a_day_and_then_only_5_days(tmp_path):
     assert broker.asked[-1] == ("X", "DAY", 5)                            # history kept: last 5 days only
     nostore = bb.DailyHistory(broker)
     nostore.get("X", 60)
-    assert broker.asked[-1] == ("X", "DAY", 60)
+    assert broker.asked[-1] == ("X", "DAY", 61)
 
 
 # ---------------------------------------------------------------- stock screener (moomoo)
@@ -176,7 +176,7 @@ def test_log_shows_daily_stages_without_changing_picks():
     by = {c["symbol"]: c for c in s.last_report["candidates"]}
     assert by["US.BREAK"]["stage"] == "fresh_breakout" and by["US.BASE"]["base_bucket"] == "forming_near"
     assert by["US.WILD"]["stage"] == "none" and all(1 <= c["rs_rating"] <= 99 for c in by.values())
-    assert ("US.BASE", "DAY", 260) in s.broker.asked
+    assert ("US.BASE", "DAY", 261) in s.broker.asked
 
 
 def test_rank_and_only_pick_from_the_daily_stage():
@@ -237,7 +237,7 @@ def test_ig_rank_prefers_the_fresh_breakout_and_has_no_rs(tmp_path):
     assert run_open(scr) == ["IX.D.BREAK.IP"]
     by = {c["symbol"]: c for c in scr.last_report["candidates"]}
     assert by["IX.D.BREAK.IP"]["base_bucket"] == "fresh_breakout" and "rs_rating" not in by["IX.D.BREAK.IP"]
-    assert all(n == 130 for _, t, n in scr.broker.asked if t == "DAY")
+    assert all(n == 131 for _, t, n in scr.broker.asked if t == "DAY")
 
 
 def test_ig_only_checks_the_top_n_and_drops_the_rest(tmp_path):
