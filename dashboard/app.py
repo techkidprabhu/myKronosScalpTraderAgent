@@ -2709,6 +2709,72 @@ def stream():
                     headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
+
+# ---- Live ticks: per-second prices for the Live Terminal (display only) ----
+TICK_POLL_SECONDS = 0.25
+TICK_STATUS_SECONDS = 2.0
+LIVE_SWITCH_PATH = None            # None = src.live_ticks defaults (tests point these elsewhere)
+LIVE_DIR = None
+
+
+@app.route("/api/live_ticks", methods=["GET", "POST"])
+def handle_live_ticks():
+    """The Live ticks switch. POST {"enabled": bool}. The agent picks it up
+    within a second; with it on, it publishes each watched market's latest
+    tick (IG stream, Angel WebSocket) for /api/ticks. Display only."""
+    from src import live_ticks
+    if request.method == "POST":
+        body = request.get_json(silent=True) or {}
+        if not isinstance(body.get("enabled"), bool):
+            return jsonify({"error": "enabled must be true or false"}), 400
+        live_ticks.write_switch(body["enabled"], LIVE_SWITCH_PATH)
+    sw = live_ticks.read_switch(LIVE_SWITCH_PATH)
+    sym = request.args.get("symbol")
+    info = live_ticks.read_quote(sym or "", LIVE_DIR) if sym else None
+    return jsonify({**sw, "symbol": sym, "info": info})
+
+
+@app.route("/api/ticks", methods=["GET"])
+def tick_stream():
+    """Server-sent events for one symbol: `tick` {price, ts_ms, bid?, ask?}
+    whenever the agent publishes a newer one, and `status` every couple of
+    seconds (is the agent publishing, any note). Ends after a few minutes;
+    EventSource reconnects by itself."""
+    from src import live_ticks
+    symbol = (request.args.get("symbol") or "").strip()
+    if not symbol:
+        return jsonify({"error": "symbol is required"}), 400
+    once = request.args.get("once") == "1"
+
+    @stream_with_context
+    def gen():
+        started, last_at, last_status, status_at = time.time(), None, None, 0.0
+        yield "retry: 2000\n\n"
+        while True:
+            now = time.time()
+            info = live_ticks.read_quote(symbol, LIVE_DIR, now=now)
+            q = info.get("quote")
+            if q and q.get("at") != last_at:
+                last_at = q.get("at")
+                yield f"event: tick\ndata: {json.dumps({**q, 'symbol': symbol}, separators=(',', ':'))}\n\n"
+            if now - status_at >= TICK_STATUS_SECONDS or once:
+                status_at = now
+                st = {"live": info.get("live"), "broker": info.get("broker"), "note": info.get("note"),
+                      "status": info.get("status"), "has_quote": bool(q),
+                      "enabled": live_ticks.read_switch(LIVE_SWITCH_PATH)["enabled"]}
+                body = json.dumps(st, default=str, separators=(",", ":"))
+                if body != last_status or once:
+                    last_status = body
+                    yield f"event: status\ndata: {body}\n\n"
+                else:
+                    yield ": ping\n\n"
+            if once or now - started > STREAM_LIFETIME_SECONDS:
+                return
+            time.sleep(TICK_POLL_SECONDS)
+
+    return Response(gen(), mimetype="text/event-stream",
+                    headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
 def _code_defaults() -> dict:
     """Built-in defaults of sections whose settings live in the code
     (fine-tuning, skills.md rules), keyed by dotted settings path."""

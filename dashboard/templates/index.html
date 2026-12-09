@@ -537,6 +537,8 @@
                 <option value="300">5 min</option>
               </select>
             </label>
+            <label class="chart-live-toggle" data-tip="Moves the last candle with every price change the agent receives (IG stream, Angel One WebSocket), about twice a second. Display only - trading is unchanged. Turning it on applies to every open dashboard." data-tip-name="live ticks"><input type="checkbox" id="chart-live"> Live ticks</label>
+            <span id="chart-live-state" class="chart-live-state" aria-live="polite"></span>
             <span class="chart-overlay-toggles" title="Indicator overlays - the same MA type and periods the indicator filter uses (config.yaml -> indicators)">
               <label><input type="checkbox" id="ov-ma"> MAs</label>
               <label><input type="checkbox" id="ov-vwap"> VWAP</label>
@@ -2409,6 +2411,8 @@
 
         const symbolChanged = chartBars.length && chartBars._symbol !== symbol;
         chartBars = candleData; chartBars._symbol = symbol;
+        // the reloaded candles can be a few seconds behind the stream: put the last tick back
+        if (lastTick && lastTick.symbol === symbol && Date.now() / 1000 - (lastTick.at || 0) < 10) applyTick(lastTick);
         patternMarkers = data.patterns || [];
         if (symbolChanged) { tradeMarkers = []; }
         applyMarkers();
@@ -2531,7 +2535,9 @@
       document.querySelectorAll(".sym-tab").forEach(tab => {
         tab.classList.toggle("active", tab.textContent.trim() === sym);
       });
+      lastTick = null;
       loadChartData(sym);
+      if (liveTicksOn && tickSymbol !== sym) startTickStream();
     }
 
     // Load Decisions Table
@@ -6855,6 +6861,110 @@
       }
     }
 
+    // ---- Live ticks: the agent's latest price per market, pushed about
+    // twice a second (/api/ticks). Moves the forming candle between refreshes.
+    let liveTicksOn = false, tickSource = null, tickSymbol = null, lastTick = null;
+    const TF_SECONDS = { MIN_1: 60, MIN_3: 180, MIN_5: 300, MIN_15: 900, HOUR_1: 3600, HOUR_4: 14400, DAY: 86400 };
+
+    function setLiveState(text, kind) {
+      const el = document.getElementById("chart-live-state");
+      if (!el) return;
+      el.textContent = text || "";
+      el.className = "chart-live-state" + (kind ? ` ${kind}` : "");
+    }
+
+    function stopTickStream() {
+      if (tickSource) { tickSource.close(); tickSource = null; }
+      tickSymbol = null;
+    }
+
+    function startTickStream() {
+      stopTickStream();
+      if (!liveTicksOn) { setLiveState(""); return; }
+      if (!activeSymbol) { setLiveState("pick a market", "warn"); return; }
+      if (!window.EventSource) { setLiveState("browser can't stream", "warn"); return; }
+      tickSymbol = activeSymbol;
+      setLiveState("connecting…");
+      tickSource = new EventSource(`/api/ticks?symbol=${encodeURIComponent(activeSymbol)}`);
+      tickSource.addEventListener("tick", ev => {
+        try { applyTick(JSON.parse(ev.data)); } catch (e) { console.error("tick", e); }
+      });
+      tickSource.addEventListener("status", ev => {
+        let st = {};
+        try { st = JSON.parse(ev.data); } catch (e) { return; }
+        if (!st.enabled) setLiveState("off on the server", "warn");
+        else if (!st.live) setLiveState("waiting for the agent…", "warn");
+        else if (st.note && !st.has_quote) setLiveState(st.note, "warn");
+        else if (!st.has_quote) setLiveState(`no ticks for this market yet (${st.broker})`, "warn");
+        else setLiveState(`live · ${st.broker}`, "on");
+      });
+    }
+
+    function priceDp(p) {
+      const dec = (String(p).split(".")[1] || "").length;
+      return Math.min(5, Math.max(2, dec));
+    }
+
+    function applyTick(t) {
+      if (!t || t.symbol !== tickSymbol || tickSymbol !== chartSymbol || !(t.price > 0)) return;
+      lastTick = t;
+      const mp = document.getElementById("metric-price");
+      if (mp && mp._v !== t.price) {
+        const prev = mp._v;
+        mp._v = t.price;
+        mp.textContent = `${ccySym()}${t.price.toFixed(priceDp(t.price))}`;
+        if (prev !== undefined) {
+          mp.classList.remove("tick-up", "tick-down"); void mp.offsetWidth;
+          mp.classList.add(t.price > prev ? "tick-up" : "tick-down");
+        }
+      }
+      if (!candleSeries || !chartBars.length) return;
+      const last = chartBars[chartBars.length - 1];
+      const tfs = TF_SECONDS[effectiveChartTimeframe()] || 0;
+      const ts = Math.floor((t.ts_ms || Date.now()) / 1000);
+      let bar;
+      if (!tfs || tfs > 3600 || ts < last.time + tfs) {
+        // same candle (4-hour and daily candles always: their sessions don't split evenly)
+        bar = { time: last.time, open: last.open, high: Math.max(last.high, t.price), low: Math.min(last.low, t.price), close: t.price };
+        chartBars[chartBars.length - 1] = bar;
+      } else {
+        bar = { time: last.time + Math.floor((ts - last.time) / tfs) * tfs, open: t.price, high: t.price, low: t.price, close: t.price };
+        chartBars.push(bar);
+      }
+      try { candleSeries.update(bar); } catch (e) { /* out-of-order bar: the next refresh redraws */ }
+    }
+
+    async function loadLiveTicksSwitch() {
+      const box = document.getElementById("chart-live");
+      try {
+        const d = await (await fetch("/api/live_ticks")).json();
+        liveTicksOn = !!d.enabled;
+      } catch (e) { liveTicksOn = false; }
+      if (box) box.checked = liveTicksOn;
+      startTickStream();
+    }
+
+    function initLiveTicks() {
+      const box = document.getElementById("chart-live");
+      if (!box) return;
+      box.addEventListener("change", async () => {
+        const want = box.checked;
+        try {
+          const res = await fetch("/api/live_ticks", { method: "POST", headers: { "Content-Type": "application/json" },
+                                                      body: JSON.stringify({ enabled: want }) });
+          const d = await res.json();
+          if (!res.ok) throw new Error(d.error || res.statusText);
+          liveTicksOn = !!d.enabled;
+        } catch (e) {
+          liveTicksOn = !want;
+          setLiveState(`couldn't switch: ${e.message}`, "warn");
+        }
+        box.checked = liveTicksOn;
+        startTickStream();
+      });
+      loadLiveTicksSwitch();
+    }
+
     function scheduleChartRefresh() {
       if (chartRefreshTimer) clearInterval(chartRefreshTimer);
       chartRefreshTimer = null;
@@ -7065,6 +7175,7 @@
     window.addEventListener("DOMContentLoaded", () => {
       initChart();
       initChartControls();
+      initLiveTicks();
       initChartFullscreen();
       loadStatus();  // picks the symbol and loads its chart
       loadDecisions();
