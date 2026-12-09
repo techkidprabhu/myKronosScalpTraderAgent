@@ -16,6 +16,10 @@ that heading to the new version and date, and tag the commit
 ## [Unreleased]
 
 ### Added
+- **Live ticks for moomoo** too: with the Live ticks switch on, the agent
+  subscribes the watched codes to OpenD's quote push (one subscription
+  slot each) and the charts move with every price change. Codes dropped
+  from the watch list are unsubscribed after moomoo's one-minute minimum.
 - **Live ticks on the Live Terminal and the Command Center chart** (the
   "Live ticks" box next to Refresh, and on the Kronos chart; one switch,
   off by default, no restart needed). With it on, the last candle and the
