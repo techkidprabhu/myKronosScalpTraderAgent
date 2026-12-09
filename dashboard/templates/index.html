@@ -1635,6 +1635,10 @@
                 <button id="rm-mode-live" onclick="rmSetGraphMode('live')"><span class="live-dot" style="margin:0 5px 0 0"></span>Live market</button>
               </div>
               <select id="rm-live-symbol" class="form-control" style="display:none; width:auto; padding:4px 8px; font-size:12px;" onchange="rmLiveSymbol(this.value)" aria-label="Live symbol"></select>
+              <span id="rm-live-wrap" class="rm-live-wrap" style="display:none">
+                <label class="chart-live-toggle" data-tip="Moves the forming candle and the price with every price change the agent receives, about twice a second, instead of every few seconds. The same switch as Live ticks on the Live Terminal. Display only." data-tip-name="live ticks"><input type="checkbox" id="rm-live"> Live ticks</label>
+                <span id="rm-live-state" class="chart-live-state" aria-live="polite"></span>
+              </span>
               <div class="rm-seg" role="group" aria-label="Direction">
                 <button id="rm-dir-BUY" class="active" onclick="rmSetDir('BUY')">Long</button>
                 <button id="rm-dir-SELL" onclick="rmSetDir('SELL')">Short</button>
@@ -3024,6 +3028,8 @@
       document.getElementById("rm-mode-live").classList.toggle("active", mode === "live");
       document.getElementById("rm-live-symbol").style.display = mode === "live" ? "" : "none";
       document.getElementById("rm-legend-path").style.display = mode === "live" ? "none" : "";
+      document.getElementById("rm-live-wrap").style.display = mode === "live" ? "" : "none";
+      if (typeof startRmTicks === "function") startRmTicks();
       if (mode === "live") rmLiveStart();
       else {
         document.getElementById("rm-card-title").textContent = "One trade, step by step";
@@ -3053,6 +3059,7 @@
       RM.live.bars = []; RM.live.price = null; RM.live.err = null; RM.live.barsAt = 0;
       rmLiveMatchPos();
       rmSync();
+      if (typeof startRmTicks === "function") startRmTicks();
       if (!sym) { RM.live.err = "Pick a symbol on the Live Terminal first."; rmSync(); return; }
       await Promise.all([rmLiveFetchBars(), rmLiveFetchPrice()]);
       rmSync();
@@ -3085,6 +3092,8 @@
         if (!res.ok || data.error) throw new Error(data.error || res.statusText);
         RM.live.bars = data.bars || [];
         RM.live.err = RM.live.bars.length ? null : `No candles for ${sym} yet.`;
+        const lt = RM.live.lastTick;
+        if (rmTicksFresh() && lt && lt.symbol === sym && RM.live.bars.length) tickIntoBars(RM.live.bars, lt, krBarSec(RM.live.bars));
       } catch (err) { RM.live.err = `Live candles unavailable: ${err.message}`; }
     }
 
@@ -3095,7 +3104,7 @@
         const data = await (await fetch(`/api/risk_state?symbol=${encodeURIComponent(sym)}`, { cache: "no-store" })).json();
         if (sym !== RM.live.symbol) return;
         RM.state = data;
-        if (data.reference_price) {
+        if (data.reference_price && !rmTicksFresh()) {
           RM.live.price = data.reference_price;
           RM.live.updated = new Date();
           const last = RM.live.bars[RM.live.bars.length - 1];
@@ -3113,8 +3122,10 @@
       if (!document.getElementById("tab-risk-model").classList.contains("active")) return;
       RM.live.busy = true;
       try {
+        const slow = rmTicksFresh() && Date.now() - (RM.live.stateAt || 0) < 15000;
+        if (!slow) RM.live.stateAt = Date.now();
         await Promise.all([
-          rmLiveFetchPrice(),
+          slow ? null : rmLiveFetchPrice(),          // ticks carry the price; still refresh the rest now and then
           rmLiveFetchPositions(false),
           Date.now() - RM.live.barsAt > 60000 ? rmLiveFetchBars() : null,
         ]);
@@ -7042,8 +7053,53 @@
       tickSymbol = null;
     }
 
+    // ---- the Risk Model's Live market chart follows the same switch
+    let rmTickSource = null, rmTickSymbol = null, rmTickDraw = 0, rmTickTimer = null, rmTickAt = 0;
+    function rmTicksFresh() { return liveTicksOn && rmTickSource && Date.now() - rmTickAt < 10000; }
+    function rmLiveState(text, kind) {
+      const el = document.getElementById("rm-live-state");
+      if (el) { el.textContent = text || ""; el.className = "chart-live-state" + (kind ? ` ${kind}` : ""); }
+    }
+    function stopRmTicks() {
+      if (rmTickSource) { rmTickSource.close(); rmTickSource = null; }
+      rmTickSymbol = null; rmTickAt = 0;
+    }
+    function startRmTicks() {
+      const box = document.getElementById("rm-live");
+      if (box) box.checked = liveTicksOn;
+      const sym = RM.mode === "live" ? RM.live.symbol : null;
+      if (!liveTicksOn || !sym || !window.EventSource) { stopRmTicks(); rmLiveState(""); return; }
+      if (rmTickSource && rmTickSymbol === sym) return;
+      stopRmTicks();
+      rmTickSymbol = sym;
+      rmLiveState("connecting…");
+      rmTickSource = new EventSource(`/api/ticks?symbol=${encodeURIComponent(sym)}`);
+      rmTickSource.addEventListener("tick", ev => {
+        let t; try { t = JSON.parse(ev.data); } catch (e) { return; }
+        if (t.symbol !== RM.live.symbol || RM.mode !== "live" || !(t.price > 0)) return;
+        rmTickAt = Date.now();
+        RM.live.lastTick = t;
+        RM.live.price = t.price;
+        RM.live.updated = new Date();
+        if (RM.live.bars.length) tickIntoBars(RM.live.bars, t, krBarSec(RM.live.bars));
+        // redraw at most twice a second, not while a line is being dragged, only when visible
+        if (RM.drag || document.hidden || !document.getElementById("tab-risk-model").classList.contains("active")) return;
+        const wait = Math.max(0, 500 - (Date.now() - rmTickDraw));
+        clearTimeout(rmTickTimer);
+        rmTickTimer = setTimeout(() => { if (!RM.drag) { rmTickDraw = Date.now(); rmSync(); } }, wait);
+      });
+      rmTickSource.addEventListener("status", ev => {
+        let st = {}; try { st = JSON.parse(ev.data); } catch (e) { return; }
+        if (!st.enabled) rmLiveState("off on the server", "warn");
+        else if (!st.live) rmLiveState("waiting for the agent…", "warn");
+        else if (!st.has_quote) rmLiveState(st.note || "no ticks for this market yet", "warn");
+        else rmLiveState("live", "on");
+      });
+    }
+
     function startTickStream() {
       startHeroTicks();
+      startRmTicks();
       stopTickStream();
       if (!liveTicksOn) { setLiveState(""); return; }
       if (!activeSymbol) { setLiveState("pick a market", "warn"); return; }
@@ -7163,8 +7219,10 @@
     function initLiveTicks() {
       const box = document.getElementById("chart-live");
       if (!box) return;
-      const kr = document.getElementById("kr-live");
-      if (kr) kr.addEventListener("change", () => { box.checked = kr.checked; box.dispatchEvent(new Event("change")); });
+      for (const id of ["kr-live", "rm-live"]) {          // every chart's box flips the one switch
+        const other = document.getElementById(id);
+        if (other) other.addEventListener("change", () => { box.checked = other.checked; box.dispatchEvent(new Event("change")); });
+      }
       box.addEventListener("change", async () => {
         const want = box.checked;
         try {
