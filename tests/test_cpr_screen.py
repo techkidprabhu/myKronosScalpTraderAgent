@@ -24,6 +24,11 @@ def test_settings_default_off_and_validated():
     s = cpr.screen_settings({"cpr": {"screen": "RANK", "direction_filter": "on", "screen_check_top": 5}})
     assert s == {"screen": "rank", "direction_filter": "on", "check_top": 5}
     assert cpr.screen_settings({"cpr": {"screen": "bogus", "direction_filter": "yes"}})["screen"] == "off"
+    import yaml                                   # a bare `on` / `off` in config.yaml arrives as True / False
+    raw = yaml.safe_load("cpr:\n  screen: rank\n  direction_filter: on\n")
+    assert cpr.screen_settings(raw)["direction_filter"] == "on"
+    assert cpr.screen_settings(yaml.safe_load("cpr:\n  screen: off\n  direction_filter: off\n")) == \
+        {"screen": "off", "direction_filter": "off", "check_top": 30}
 
 
 def test_today_is_the_cpr_for_the_session_in_progress():

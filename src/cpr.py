@@ -64,8 +64,11 @@ def screen_settings(config: dict | None) -> dict:
     bullish two-day bias won 39% (+686), against it 1 in 17 (-134); IG
     showed no such edge - so it's per broker."""
     raw = (config or {}).get("cpr") or {}
-    screen = str(raw.get("screen") or "off").lower()
-    filt = str(raw.get("direction_filter") or "off").lower()
+
+    def word(v, true_word):     # YAML reads a bare on / off as true / false
+        return true_word if v is True else "off" if v in (False, None) else str(v).strip().lower()
+    screen = word(raw.get("screen"), "log")
+    filt = word(raw.get("direction_filter"), "on")
     return {"screen": screen if screen in SCREEN_MODES else "off",
             "direction_filter": filt if filt in FILTER_MODES else "off",
             "check_top": max(1, int(raw.get("screen_check_top") or 30))}
