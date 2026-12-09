@@ -388,6 +388,25 @@ class SymbolWorker:
     def _broker_label(self) -> str:
         return self.global_cfg.get("_broker_name") or getattr(self.broker, "name", "broker")
 
+    CPR_MAX_STALE_DAYS = 5
+
+    def _cpr_direction(self, direction: str) -> tuple[bool, str | None]:
+        """Today's CPR from the stored daily candles (kept by the CPR
+        collector and the screener). Allowed when there aren't enough, or
+        they're too old to describe today."""
+        try:
+            lv_cfg = cpr.settings(self.global_cfg)
+            daily = self.audit_log.get_daily_bars(self.symbol, cpr.history_needed(lv_cfg) + 2)
+            if daily is None or len(daily) < 7:
+                return True, None
+            age = (pd.Timestamp.now("UTC").tz_localize(None).normalize() - pd.Timestamp(daily.index[-1]).tz_localize(None)).days
+            if age > self.CPR_MAX_STALE_DAYS:
+                return True, None
+            return cpr.direction_check(cpr.today(daily, lv_cfg), direction)
+        except Exception:  # noqa: BLE001
+            logger.debug("CPR direction check failed for %s", self.symbol, exc_info=True)
+            return True, None
+
     def _record_pattern_outcomes(self, df, signals):
         """Every detection's follow-through 1-3 candles on, traded or not -
         the record the pattern filter card shows."""
@@ -449,6 +468,23 @@ class SymbolWorker:
             )
             self.reporter.report_rejected(self.symbol, signal.name, why)
             return
+
+        # CPR direction filter (cpr.direction_filter; off by default): no
+        # trades against today's two-day CPR bias. Kronos's verdict is kept.
+        cpr_mode = cpr.screen_settings(self.global_cfg)["direction_filter"]
+        if cpr_mode != "off":
+            ok, why = self._cpr_direction(signal.direction)
+            if not ok and cpr_mode == "on":
+                self.audit_log.log_decision(
+                    self.symbol, signal.name, signal.direction, signal.strength,
+                    confirmed, confidence, False, why, "rejected", details=kx or None,
+                )
+                self.reporter.report_rejected(self.symbol, signal.name, why)
+                return
+            if not ok:
+                logger.info("%s: would be blocked (cpr.direction_filter: log): %s", self.symbol, why)
+                self.audit_log.log_snapshot(self.symbol, float(last_close), "cpr_filter",
+                                            {"mode": "log", "would_block": True, "reason": why})
 
         allowed, risk_reason = self._risk_check(signal.direction)
         self.audit_log.log_snapshot(self.symbol, float(last_close), "risk_check", {"allowed": allowed, "reason": risk_reason})
