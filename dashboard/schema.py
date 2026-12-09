@@ -275,10 +275,19 @@ SECTIONS = [
          {"min": 1, "max": 240, "nullable": True, "help": "Scalps: close every agent trade this long before the close. Empty = hold overnight (not for scalping)"}),
         ("risk.blocked_symbols", "Never trade these symbols", "list", {"nullable": True}),
     ]},
-    {"id": "cpr", "title": "CPR levels & scorecard (watching only)", "fields": [
+    {"id": "cpr", "title": "CPR levels, scorecard & screening", "fields": [
         ("cpr.enabled", "Collect daily candles for CPR", "bool", {
          "help": "Once a day per watched symbol. Shows the Central Pivot Range and a scorecard of how past "
-                 "sessions went. Nothing trades on it yet"}),
+                 "sessions went. The two settings below decide whether it also chooses or blocks trades"}),
+        ("cpr.screen", "Use the CPR bias in the stock screener", "select", {"options": ["off", "log", "rank", "only"],
+         "help": "Today's two-day CPR relationship (higher value = bullish, lower value = bearish). log = show it; "
+                 "rank = stocks whose bias points a way this broker trades go first; only = keep just those. "
+                 "Stock screener only (not IG's 24-hour list)"}),
+        ("cpr.screen_check_top", "CPR checked for the top (candidates)", "int", {"min": 1, "max": 200,
+         "help": "Daily candles are fetched once a day per symbol and kept"}),
+        ("cpr.direction_filter", "Block trades against the CPR bias", "select", {"options": ["off", "log", "on"],
+         "help": "After Kronos confirms: no BUY on a bearish two-day CPR, no SELL on a bullish one. log = note what "
+                 "would be blocked. On this agent's moomoo trades, longs against the bias won 1 in 17"}),
         ("cpr.backfill_days", "History fetched the first time (days)", "int", {"min": 25, "max": 250,
          "help": "After that only the last 5 days are fetched each day"}),
         ("cpr.width_lookback", "Narrow / wide judged against (sessions)", "int", {"min": 5, "max": 100}),

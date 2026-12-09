@@ -416,7 +416,7 @@ scalp:
   # ...plus this % beyond the entry, so a break-even exit still covers costs.
   breakeven_offset_pct: 0.02
 
-# CPR (Central Pivot Range) - step 1: levels and a scorecard, NO trading.
+# CPR (Central Pivot Range): levels, a scorecard and - if you switch them on - screening and a direction filter.
 # Once a day per watched symbol the agent stores its daily candles; the
 # dashboard shows today's pivot, TC/BC, width (narrow / normal / wide against
 # the symbol's own history) and two-day relationship, plus a scorecard of
@@ -428,6 +428,18 @@ cpr:
   narrow_pct: 25
   wide_pct: 75
   adr_days: 14            # "how big was the day" against the 14-day average range
+  # Using it (both off by default; set per broker under brokers.<name>.cpr):
+  # screen: off | log | rank | only - the stock screener reads today's
+  #   two-day CPR relationship (higher value = bullish, lower value =
+  #   bearish). rank puts stocks whose bias points a way this broker trades
+  #   first; only keeps just those. Not used by IG's 24-hour list.
+  screen: off
+  screen_check_top: 30    # CPR read for the top N candidates
+  # direction_filter: off | log | on - after Kronos confirms, block a BUY on
+  #   a bearish CPR day and a SELL on a bullish one. On this agent's moomoo
+  #   trades (Nov-Dec 2026) longs with the bias won 39%, against it 1 in 17;
+  #   IG showed no such edge.
+  direction_filter: off
 
 # Market Sentiment Meter (dashboard only - never affects trading).
 # Reads benchmark ETFs for the broker's market and labels the market

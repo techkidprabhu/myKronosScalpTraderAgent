@@ -20,7 +20,7 @@ import time
 
 import pandas as pd
 
-from src import base_breakout
+from src import base_breakout, cpr
 from src.orchestrator import bars_to_df
 from src.moomoo_client import MoomooClient, _num
 
@@ -167,11 +167,27 @@ class Screener:
         # "off" leaves the screener exactly as before. The orchestrator sets
         # daily_store so daily candles survive restarts.
         self.base_cfg = base_breakout.settings(config)
+        # CPR screen (src/cpr.py screen_settings): off leaves it as before.
+        self.cpr_cfg = cpr.screen_settings(config)
+        self.cpr_levels_cfg = cpr.settings(config)
+        self.allow_short = bool((config.get("risk") or {}).get("allow_short", False))
         self.daily_store = None
         self._daily = None
         # What the last run saw, for the dashboard: every candidate that
         # passed the filters, with its readings, score and whether it was picked.
         self.last_report: dict | None = None
+
+    def _add_cpr(self, candidates: list[dict]) -> None:
+        """Today's CPR reading for the top `check_top` candidates (daily
+        candles fetched once a day per symbol and kept). The rest get none."""
+        n = cpr.history_needed(self.cpr_levels_cfg) + 2
+        for c in candidates[: self.cpr_cfg["check_top"]]:
+            try:
+                cur = cpr.today(self._daily.get(c["symbol"], n), self.cpr_levels_cfg)
+                c.update(cpr.fit(cur, c.get("price"), allow_long=True, allow_short=self.allow_short))
+            except Exception:
+                logger.warning("CPR unavailable for %s", c["symbol"], exc_info=True)
+                c["cpr_fit"] = None
 
     def _benchmark_return(self) -> tuple[str | None, float | None]:
         """Return of the benchmark over the same window, or (None, None) if
@@ -286,7 +302,8 @@ class Screener:
 
         candidates = []
         base_on = self.base_cfg["mode"] != "off"
-        if base_on and self._daily is None:
+        cpr_on = self.cpr_cfg["screen"] != "off"
+        if (base_on or cpr_on) and self._daily is None:
             self._daily = base_breakout.DailyHistory(self.broker, self.daily_store)
         for symbol in prefiltered:
             try:
@@ -352,13 +369,19 @@ class Screener:
                 c["base_bucket"] = base_breakout.bucket(c, self.base_cfg)
             if self.base_cfg["mode"] in ("rank", "only"):
                 candidates = base_breakout.order(candidates, self.base_cfg)
+        if cpr_on and candidates:
+            self._add_cpr(candidates)
+            if self.cpr_cfg["screen"] in ("rank", "only"):
+                candidates = cpr.order(candidates, self.cpr_cfg["screen"])
         selected = candidates[: self.top_n]
         picked = {c["symbol"] for c in selected}
         self.last_report = {
             "updated": time.time(), "mode": self.score_mode, "timeframe": self.timeframe,
             "benchmark": benchmark, "benchmark_return_pct": bench_ret,
             "rs_lookback": int(self.score_cfg["rs_lookback"]),
-            "ranked_by": ("base_stage" if self.base_cfg["mode"] in ("rank", "only")
+            "cpr_mode": self.cpr_cfg["screen"], "allow_short": self.allow_short,
+            "ranked_by": ("cpr_bias" if self.cpr_cfg["screen"] in ("rank", "only")
+                          else "base_stage" if self.base_cfg["mode"] in ("rank", "only")
                           else "score" if self.score_mode == "rank" else "atr_pct"),
             "base_mode": self.base_cfg["mode"],
             "base_keep": self.base_cfg["keep"] if base_on else None,

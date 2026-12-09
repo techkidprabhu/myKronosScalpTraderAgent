@@ -16,6 +16,17 @@ that heading to the new version and date, and tag the commit
 ## [Unreleased]
 
 ### Added
+- **CPR in the screener, and a CPR direction filter** (both off by default,
+  per broker). `cpr.screen: log | rank | only` reads today's two-day CPR
+  relationship for the top candidates: rank puts stocks whose bias points a
+  way the broker trades first (bullish on a longs-only broker), only keeps
+  just those. A "CPR today" column shows the bias, the width class and
+  where price sits against the band. `cpr.direction_filter: log | on`
+  blocks, after Kronos confirms, a BUY on a bearish CPR day and a SELL on a
+  bullish one. Why: on moomoo's last 179 matched trades, longs with the bias
+  won 39% (+686) and longs against it won 1 of 17 (-134). Narrow CPR did
+  not pick bigger or trendier days on these markets, so width isn't used
+  to rank. IG's 24-hour list isn't changed (no edge found on IG).
 - **Indicators and trading on the Risk Model's Live market chart.** An
   "ƒx Indicators" picker (EMA ×2, SMA ×2, VWAP, Bollinger Bands,
   Supertrend on the price; Volume, RSI, MACD, Stochastic below the chart),

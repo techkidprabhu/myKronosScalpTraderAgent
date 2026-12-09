@@ -51,6 +51,26 @@ LABELS = {
 }
 
 
+SCREEN_MODES = ("off", "log", "rank", "only")
+FILTER_MODES = ("off", "log", "on")
+
+
+def screen_settings(config: dict | None) -> dict:
+    """Step 2a - using the CPR to choose and filter, off by default:
+      screen: off | log (show in the screener) | rank (symbols whose CPR bias
+              suits a direction this broker trades go first) | only (keep just those)
+      direction_filter: off | log | on (block signals against today's bias)
+    Checked on this agent's own trades (Dec 2026): moomoo longs with a
+    bullish two-day bias won 39% (+686), against it 1 in 17 (-134); IG
+    showed no such edge - so it's per broker."""
+    raw = (config or {}).get("cpr") or {}
+    screen = str(raw.get("screen") or "off").lower()
+    filt = str(raw.get("direction_filter") or "off").lower()
+    return {"screen": screen if screen in SCREEN_MODES else "off",
+            "direction_filter": filt if filt in FILTER_MODES else "off",
+            "check_top": max(1, int(raw.get("screen_check_top") or 30))}
+
+
 def settings(config: dict | None) -> dict:
     raw = (config or {}).get("cpr") or {}
     s = {**DEFAULTS, **{k: v for k, v in raw.items() if k in DEFAULTS and v is not None}}
@@ -203,3 +223,61 @@ def scorecard(days: list[dict]) -> dict:
               for k in LABELS]
     return {"all": group(done), "by_width": [g for g in by_width if g["days"]],
             "by_relationship": [g for g in by_rel if g["days"]]}
+
+
+# ---- step 2a: today's CPR for screening and a direction check ----------------
+
+def history_needed(cfg: dict | None = None) -> int:
+    c = {**DEFAULTS, **(cfg or {})}
+    return int(c["width_lookback"]) + 3
+
+
+def today(daily: pd.DataFrame, cfg: dict | None = None) -> dict | None:
+    """The CPR for the session in progress (built from the last closed daily
+    candle), or None without enough history."""
+    rows = build_days(daily, cfg)
+    return rows[-1] if rows and rows[-1].get("current") and rows[-1].get("relationship") else None
+
+
+def fit(cur: dict | None, price: float | None, allow_long: bool = True, allow_short: bool = False) -> dict:
+    """How well a symbol's CPR suits the directions this broker trades.
+    cpr_fit > 0: the bias points a way we trade (+1 more when price is
+    already beyond the band that way); 0: no bias; -1: the bias points only a
+    way we don't trade (e.g. bearish on a longs-only broker)."""
+    if not cur:
+        return {"cpr_fit": None}
+    bias = cur.get("bias") or 0
+    loc = location(price, cur) if price else "unknown"
+    side, f = None, 0
+    if bias > 0:
+        side, f = ("long", bias + (loc == "above")) if allow_long else (None, -1)
+    elif bias < 0:
+        side, f = ("short", -bias + (loc == "below")) if allow_short else (None, -1)
+    return {"cpr_fit": int(f), "cpr_side": side, "cpr_bias": bias, "cpr_relationship": cur.get("relationship"),
+            "cpr_width": cur.get("width_class"), "cpr_location": loc,
+            "cpr_tc": cur.get("TC"), "cpr_bc": cur.get("BC"), "cpr_width_pct": round(cur.get("width_pct") or 0, 3)}
+
+
+def order(candidates: list[dict], mode: str) -> list[dict]:
+    """rank: a direction we trade first, no bias next, wrong way last (the
+    order within each group is kept); only: just the first group."""
+    if mode == "only":
+        candidates = [c for c in candidates if (c.get("cpr_fit") or 0) > 0]
+
+    def tier(c):
+        f = c.get("cpr_fit")
+        return 0 if (f or 0) > 0 else 2 if f is not None and f < 0 else 1
+    return sorted(candidates, key=tier)
+
+
+def direction_check(cur: dict | None, direction: str) -> tuple[bool, str | None]:
+    """(allowed, reason): a BUY against a bearish two-day bias, or a SELL
+    against a bullish one, is not allowed. No CPR / no bias = allowed."""
+    if not cur or not cur.get("bias"):
+        return True, None
+    sign = 1 if str(direction).upper() == "BUY" else -1
+    if cur["bias"] * sign < 0:
+        label = LABELS.get(cur.get("relationship"), cur.get("relationship"))
+        mood = "bearish" if cur["bias"] < 0 else "bullish"
+        return False, f"CPR: today's two-day relationship is {label} ({mood}) - against a {str(direction).upper()}"
+    return True, None

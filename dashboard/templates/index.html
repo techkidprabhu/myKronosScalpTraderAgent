@@ -488,6 +488,7 @@
         <div class="scr-wrap tk-tall"><table class="cc-mini-table scr-table" id="scr-table" data-name="Screener ranking">
           <thead id="scr-head"><tr>
             <th>#</th><th>Symbol</th>
+            <th class="scr-cpr" hidden title="Today's Central Pivot Range from yesterday's daily candle: the two-day relationship (bias) and where the price is against the band">CPR today</th>
             <th class="scr-base" hidden title="Base-and-breakout stage on DAILY candles">Daily stage</th>
             <th class="scr-base" hidden title="The base's highest close, and how far the last close is from it">Pivot</th>
             <th class="scr-base" hidden title="Relative strength rating 1-99 against the other screened symbols (40% last 3 months, 20% each 6, 9, 12 months)">RS</th>
@@ -4862,6 +4863,17 @@
       const d = c.pivot_distance_pct;
       return `${Number(c.pivot).toFixed(Math.abs(c.pivot) >= 100 ? 2 : 4)}${d == null ? "" : `<div class="${d > 0 ? "cc-pos" : d < 0 ? "cc-neg" : ""}">${d > 0 ? "+" : d < 0 ? "−" : ""}${Math.abs(d).toFixed(1)}%</div>`}`;
     }
+    const CPR_REL = { higher_value: "Higher value", overlapping_higher: "Overlapping higher", unchanged: "Unchanged",
+                      outside_value: "Outside value", inside_value: "Inside value", overlapping_lower: "Overlapping lower", lower_value: "Lower value" };
+    function cprCell(c) {
+      if (c.cpr_fit === undefined || c.cpr_fit === null) return '<span class="cc-muted">–</span>';
+      const mood = c.cpr_bias > 0 ? ["Bullish", "cc-pos"] : c.cpr_bias < 0 ? ["Bearish", "cc-neg"] : ["No bias", "cc-muted"];
+      const loc = { above: "price above the band", below: "price below the band", inside: "price inside the band" }[c.cpr_location] || "";
+      const fit = c.cpr_fit > 0 ? `<span class="tm-pill tm-ready" title="The bias points a way this broker trades">${c.cpr_side === "short" ? "short" : "long"} side</span>`
+                : c.cpr_fit < 0 ? `<span class="tm-pill scr-faded" title="The bias points only a way this broker doesn't trade">wrong way</span>` : "";
+      return `<span class="${mood[1]}" style="font-weight:600">${mood[0]}</span> ${fit}
+              <div class="cc-muted" style="font-size:11px">${esc(CPR_REL[c.cpr_relationship] || c.cpr_relationship || "")} · ${esc(c.cpr_width || "")} · ${loc}</div>`;
+    }
     const baseKeepText = r => (r.base_keep || []).map(k => (BASE_STAGE[k] || [k])[0].toLowerCase()).join(", ");
 
     async function loadScreenerReport() {
@@ -4875,11 +4887,15 @@
         if (SCR_HEAD_DEFAULT) document.getElementById("scr-head").innerHTML = SCR_HEAD_DEFAULT;
         const hasSources = r && r.sources && r.sources.length;
         const baseOn = r && r.base_mode && r.base_mode !== "off";
-        if (!r || !r.candidates || !r.candidates.length || (r.mode === "disabled" && !hasSources && !baseOn)) { card.hidden = true; return; }
+        const cprOn = r && r.cpr_mode && r.cpr_mode !== "off";
+        if (!r || !r.candidates || !r.candidates.length || (r.mode === "disabled" && !hasSources && !baseOn && !cprOn)) { card.hidden = true; return; }
+        document.querySelectorAll("#scr-head .scr-cpr").forEach(th => { th.hidden = !cprOn; });
         const num = (v, dp = 1, suffix = "") => v === null || v === undefined ? "–" : Number(v).toFixed(dp) + suffix;
         const signed = v => v === null || v === undefined ? "–" : (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(1) + "%";
         const cls = v => v > 0 ? "cc-pos" : v < 0 ? "cc-neg" : "";
-        document.getElementById("scr-mode").textContent = r.ranked_by === "base_stage" ? `· picking ${r.base_mode === "only" ? "only" : "first"}: ${baseKeepText(r)}`
+        document.getElementById("scr-mode").textContent = r.ranked_by === "cpr_bias"
+          ? `· picking ${r.cpr_mode === "only" ? "only" : "first"}: CPR bias ${r.allow_short ? "bullish or bearish" : "bullish (longs only)"}`
+          : r.ranked_by === "base_stage" ? `· picking ${r.base_mode === "only" ? "only" : "first"}: ${baseKeepText(r)}`
           : r.mode === "rank" ? "· picking by score"
           : r.mode === "log" ? "· log only, still picking by ATR %" : "· picking by ATR %";
         document.getElementById("scr-sub").textContent =
@@ -4888,6 +4904,7 @@
           <tr class="${c.picked ? "scr-picked" : ""}">
             <td class="cc-muted">${i + 1}</td>
             <td class="mono">${esc(c.symbol)}</td>
+            ${cprOn ? `<td>${cprCell(c)}</td>` : ""}
             ${baseOn ? `<td>${baseStageCell(c)}</td><td class="mono">${basePivotCell(c)}</td><td class="mono">${c.rs_rating == null ? "–" : c.rs_rating}</td>` : ""}
             <td class="scr-sc"><div class="scr-score"><span class="mono">${num(c.score, 0)}</span><span class="scr-bar"><i style="width:${Math.max(0, Math.min(100, c.score || 0))}%"></i></span></div></td>
             <td class="scr-sc mono ${cls(c.relative_strength)}">${signed(c.relative_strength)}</td>
