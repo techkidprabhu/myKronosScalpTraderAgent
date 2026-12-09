@@ -48,6 +48,8 @@ from src.brokers.base import BrokerClient, BrokerError, Capabilities, split_symb
 from src.brokers.india import fetch_chunked, history_window, round_to_instrument, to_frame
 from src.market import round_to_tick
 
+_SCRIP_LOCK = threading.Lock()
+
 logger = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parent.parent.parent
@@ -136,14 +138,19 @@ class AngelClient(BrokerClient):
 
     # ---- symbols ----------------------------------------------------
     def _index_scrip(self, rows: list):
-        self._scrip = {}
-        for r in rows:
-            self._scrip[f"{r.get('exch_seg')}.{r.get('symbol')}"] = r
+        # built aside and swapped in whole: the live-ticks thread reads it too
+        self._scrip = {f"{r.get('exch_seg')}.{r.get('symbol')}": r for r in rows}
         self._scrip_day = datetime.now().date()
 
     def _load_scrip(self):
         if self._scrip and self._scrip_day == datetime.now().date():
             return
+        with _SCRIP_LOCK:
+            if self._scrip and self._scrip_day == datetime.now().date():
+                return
+            self._load_scrip_now()
+
+    def _load_scrip_now(self):
         if not SCRIP_FILE.exists() or time.time() - SCRIP_FILE.stat().st_mtime > 86400:
             import requests
             SCRIP_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -199,6 +206,50 @@ class AngelClient(BrokerClient):
             return True, "connected"
         except Exception as exc:  # noqa: BLE001
             return False, str(exc)[:200]
+
+    # ---- live ticks (display only: the Live Terminal) -------------------
+    def start_live_ticks(self, symbols: list[str]) -> str | None:
+        """Stream these symbols over Angel's WebSocket for the Live
+        Terminal. None when streaming, else why not. Trading never reads it."""
+        ids = {}
+        for s in symbols:
+            try:
+                ex, _ts, token, _ = self._ids(str(s).replace(":", "."))
+            except BrokerError:
+                continue
+            from src.brokers.angel_stream import EXCHANGE_TYPE
+            if ex in EXCHANGE_TYPE:
+                ids[self._canonical(ex, _ts)] = (EXCHANGE_TYPE[ex], token)
+        ticks = getattr(self, "_ticks", None)
+        if ticks is None:
+            from src.brokers.angel_stream import AngelTicks
+            feed = self.api.getfeedToken() if hasattr(self.api, "getfeedToken") else getattr(self.api, "feed_token", None)
+            try:
+                ticks = AngelTicks(getattr(self.api, "access_token", None) or "",
+                                   os.environ.get("ANGEL_API_KEY", ""), self.account, feed or "")
+            except ValueError as exc:
+                return str(exc)
+            self._ticks = ticks
+        ticks.set_symbols(ids)
+        ticks.start()
+        return None
+
+    def stop_live_ticks(self):
+        ticks = getattr(self, "_ticks", None)
+        if ticks is not None:
+            ticks.stop()
+            self._ticks = None
+
+    def live_quotes(self) -> dict:
+        ticks = getattr(self, "_ticks", None)
+        return dict(ticks.quotes) if ticks is not None else {}
+
+    def live_status(self) -> dict:
+        ticks = getattr(self, "_ticks", None)
+        return ticks.summary() if ticks is not None else {"status": "stopped"}
+
+    def close(self):
+        self.stop_live_ticks()
 
     # ---- market data ------------------------------------------------
     def get_historical_bars(self, symbol: str, resolution: str, num_points: int) -> pd.DataFrame:

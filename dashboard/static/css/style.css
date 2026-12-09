@@ -885,6 +885,13 @@ tbody tr:hover {
 }
 .chart-select:focus { border-color: var(--accent-blue); }
 .chart-tf-note { color: #f59e0b; }
+.kr-live-toggle { margin-left: auto; font-size: 12px; }
+.chart-live-toggle { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+.chart-live-state { font-family: var(--font-mono); font-size: 11px; opacity: 0.8; max-width: 260px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chart-live-state.on { color: #10b981; opacity: 1; }
+.chart-live-state.on::before { content: "●"; margin-right: 4px; }
+.chart-live-state.warn { color: #f59e0b; }
 .chart-updated { margin-left: auto; font-family: var(--font-mono); opacity: 0.7; }
 
 /* ---------------------------------------------------------------

@@ -66,6 +66,19 @@ class DataRoutedBroker:
         df["code"] = [_canon(c) for c in df["code"]]
         return df[df["code"].isin(wanted)].reset_index(drop=True)
 
+    # live ticks come from the data broker too
+    def start_live_ticks(self, symbols):
+        return self._data.start_live_ticks([_canon(s) for s in symbols])
+
+    def stop_live_ticks(self):
+        return self._data.stop_live_ticks()
+
+    def live_quotes(self):
+        return self._data.live_quotes()
+
+    def live_status(self):
+        return self._data.live_status()
+
     def list_market_symbols(self):
         # Prefer the trading broker's list: every symbol on it can be ordered.
         try:

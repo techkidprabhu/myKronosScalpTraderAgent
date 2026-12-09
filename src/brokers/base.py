@@ -105,6 +105,22 @@ class BrokerClient(ABC):
     def close(self) -> None:
         pass
 
+    # ---- live ticks (display only: the Live Terminal) ---------------
+    def start_live_ticks(self, symbols: list[str]) -> str | None:
+        """Start (or re-aim) a per-second price stream for these symbols.
+        None when streaming, else a short reason. Nothing that trades reads it."""
+        return "this broker has no live tick stream"
+
+    def stop_live_ticks(self) -> None:
+        pass
+
+    def live_quotes(self) -> dict:
+        """symbol -> {price, ts_ms, at, bid?, ask?, ...} - the latest tick."""
+        return {}
+
+    def live_status(self) -> dict:
+        return {"status": "unsupported"}
+
     @property
     def exit_time_in_force(self) -> str:
         """'GTC' or 'DAY' for resting stop/target orders. With DAY the

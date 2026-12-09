@@ -386,6 +386,8 @@
             <h2 id="kr-hero-h" class="kr-sym">Latest Kronos check</h2>
             <span class="kr-price" id="kr-price"></span>
             <span class="cc-muted" id="kr-sig"></span>
+            <label class="chart-live-toggle kr-live-toggle" data-tip="Moves this chart's last candle with every price change the agent receives, about twice a second. The same switch as Live ticks on the Live Terminal. Display only." data-tip-name="live ticks"><input type="checkbox" id="kr-live"> Live ticks</label>
+            <span id="kr-live-state" class="chart-live-state" aria-live="polite"></span>
           </div>
           <p class="cc-muted kr-explain" id="kr-explain">Waiting for the agent's first Kronos check.</p>
           <div class="kr-chart" id="kr-chart"></div>
@@ -575,6 +577,8 @@
                 <option value="300">5 min</option>
               </select>
             </label>
+            <label class="chart-live-toggle" data-tip="Moves the last candle with every price change the agent receives (IG stream, Angel One WebSocket), about twice a second. Display only - trading is unchanged. Turning it on applies to every open dashboard." data-tip-name="live ticks"><input type="checkbox" id="chart-live"> Live ticks</label>
+            <span id="chart-live-state" class="chart-live-state" aria-live="polite"></span>
             <span class="chart-overlay-toggles" title="Indicator overlays - the same MA type and periods the indicator filter uses (config.yaml -> indicators)">
               <label><input type="checkbox" id="ov-ma"> MAs</label>
               <label><input type="checkbox" id="ov-vwap"> VWAP</label>
@@ -2447,6 +2451,8 @@
 
         const symbolChanged = chartBars.length && chartBars._symbol !== symbol;
         chartBars = candleData; chartBars._symbol = symbol;
+        // the reloaded candles can be a few seconds behind the stream: put the last tick back
+        if (lastTick && lastTick.symbol === symbol && Date.now() / 1000 - (lastTick.at || 0) < 10) applyTick(lastTick);
         patternMarkers = data.patterns || [];
         if (symbolChanged) { tradeMarkers = []; }
         applyMarkers();
@@ -2569,7 +2575,9 @@
       document.querySelectorAll(".sym-tab").forEach(tab => {
         tab.classList.toggle("active", tab.textContent.trim() === sym);
       });
+      lastTick = null;
       loadChartData(sym);
+      if (liveTicksOn && tickSymbol !== sym) startTickStream();
     }
 
     // Load Decisions Table
@@ -5474,6 +5482,7 @@
       const changed = key !== KR.key;
       KR.decision = d; KR.key = key;
       krHeroVerdict();
+      if (typeof startHeroTicks === "function") startHeroTicks();
       if (changed) {
         KR.fc = null; KR.bars = [];
         try { KR.fc = JSON.parse(sessionStorage.getItem("krfc:" + key) || "null"); } catch (e) {}
@@ -5482,8 +5491,13 @@
         const b = await (await fetch(`/api/bars?symbol=${encodeURIComponent(d.epic)}&limit=90&overlays=0`, { cache: "no-store" })).json();
         if (b.bars && b.bars.length) {
           KR.bars = b.bars;
-          document.getElementById("kr-price").textContent = Number(b.last_close).toFixed(krDp(b.last_close));
-          document.getElementById("kr-price").title = "Latest price (the candle still forming included)";
+          const lt = KR.lastTick;
+          if (liveTicksOn && lt && lt.symbol === d.epic && Date.now() / 1000 - (lt.at || 0) < 10) {
+            tickIntoBars(KR.bars, lt, krBarSec(KR.bars));       // reloaded candles lag the stream a little
+          } else {
+            document.getElementById("kr-price").textContent = Number(b.last_close).toFixed(krDp(b.last_close));
+            document.getElementById("kr-price").title = "Latest price (the candle still forming included)";
+          }
         }
       } catch (e) { /* keep the last candles we had */ }
       krHeroRedraw();
@@ -7011,6 +7025,164 @@
       }
     }
 
+    // ---- Live ticks: the agent's latest price per market, pushed about
+    // twice a second (/api/ticks). Moves the forming candle between refreshes.
+    let liveTicksOn = false, tickSource = null, tickSymbol = null, lastTick = null;
+    const TF_SECONDS = { MIN_1: 60, MIN_3: 180, MIN_5: 300, MIN_15: 900, HOUR_1: 3600, HOUR_4: 14400, DAY: 86400 };
+
+    function setLiveState(text, kind) {
+      const el = document.getElementById("chart-live-state");
+      if (!el) return;
+      el.textContent = text || "";
+      el.className = "chart-live-state" + (kind ? ` ${kind}` : "");
+    }
+
+    function stopTickStream() {
+      if (tickSource) { tickSource.close(); tickSource = null; }
+      tickSymbol = null;
+    }
+
+    function startTickStream() {
+      startHeroTicks();
+      stopTickStream();
+      if (!liveTicksOn) { setLiveState(""); return; }
+      if (!activeSymbol) { setLiveState("pick a market", "warn"); return; }
+      if (!window.EventSource) { setLiveState("browser can't stream", "warn"); return; }
+      tickSymbol = activeSymbol;
+      setLiveState("connecting…");
+      tickSource = new EventSource(`/api/ticks?symbol=${encodeURIComponent(activeSymbol)}`);
+      tickSource.addEventListener("tick", ev => {
+        try { applyTick(JSON.parse(ev.data)); } catch (e) { console.error("tick", e); }
+      });
+      tickSource.addEventListener("status", ev => {
+        let st = {};
+        try { st = JSON.parse(ev.data); } catch (e) { return; }
+        if (!st.enabled) setLiveState("off on the server", "warn");
+        else if (!st.live) setLiveState("waiting for the agent…", "warn");
+        else if (st.note && !st.has_quote) setLiveState(st.note, "warn");
+        else if (!st.has_quote) setLiveState(`no ticks for this market yet (${st.broker})`, "warn");
+        else setLiveState(`live · ${st.broker}`, "on");
+      });
+    }
+
+    function priceDp(p) {
+      const dec = (String(p).split(".")[1] || "").length;
+      return Math.min(5, Math.max(2, dec));
+    }
+
+    // Fold a tick into a candle list: same candle, or a new one when its
+    // time bucket has passed (4-hour and daily candles: always the same one).
+    function tickIntoBars(bars, t, tfs) {
+      if (!bars || !bars.length) return null;
+      const last = bars[bars.length - 1];
+      const ts = Math.floor((t.ts_ms || Date.now()) / 1000);
+      let bar;
+      if (!tfs || tfs > 3600 || ts < last.time + tfs) {
+        bar = { ...last, high: Math.max(last.high, t.price), low: Math.min(last.low, t.price), close: t.price };
+        bars[bars.length - 1] = bar;
+      } else {
+        bar = { time: last.time + Math.floor((ts - last.time) / tfs) * tfs, open: t.price, high: t.price, low: t.price, close: t.price, volume: 0 };
+        bars.push(bar);
+      }
+      return bar;
+    }
+
+    // ---- the Command Center's Kronos chart follows the same switch
+    let krTickSource = null, krTickSymbol = null, krTickDraw = 0, krTickTimer = null;
+    function krLiveState(text, kind) {
+      const el = document.getElementById("kr-live-state");
+      if (el) { el.textContent = text || ""; el.className = "chart-live-state" + (kind ? ` ${kind}` : ""); }
+    }
+    function stopHeroTicks() {
+      if (krTickSource) { krTickSource.close(); krTickSource = null; }
+      krTickSymbol = null;
+    }
+    function startHeroTicks() {
+      const box = document.getElementById("kr-live");
+      if (box) box.checked = liveTicksOn;
+      const sym = KR.decision && KR.decision.epic;
+      if (!liveTicksOn || !sym || !window.EventSource) { stopHeroTicks(); krLiveState(""); return; }
+      if (krTickSource && krTickSymbol === sym) return;
+      stopHeroTicks();
+      krTickSymbol = sym;
+      krLiveState("connecting…");
+      krTickSource = new EventSource(`/api/ticks?symbol=${encodeURIComponent(sym)}`);
+      krTickSource.addEventListener("tick", ev => {
+        let t; try { t = JSON.parse(ev.data); } catch (e) { return; }
+        if (!KR.decision || t.symbol !== KR.decision.epic || !(t.price > 0)) return;
+        KR.lastTick = t;
+        const kp = document.getElementById("kr-price");
+        kp.textContent = t.price.toFixed(priceDp(t.price));
+        kp.title = "Live price from the agent's stream";
+        if (!KR.bars.length) return;
+        tickIntoBars(KR.bars, t, krBarSec(KR.bars));
+        // redraw the SVG at most twice a second, and only while it can be seen
+        if (document.hidden || !document.getElementById("tab-command-center").classList.contains("active")) return;
+        const wait = Math.max(0, 500 - (Date.now() - krTickDraw));
+        clearTimeout(krTickTimer);
+        krTickTimer = setTimeout(() => { krTickDraw = Date.now(); krHeroRedraw(); }, wait);
+      });
+      krTickSource.addEventListener("status", ev => {
+        let st = {}; try { st = JSON.parse(ev.data); } catch (e) { return; }
+        if (!st.enabled) krLiveState("off on the server", "warn");
+        else if (!st.live) krLiveState("waiting for the agent…", "warn");
+        else if (!st.has_quote) krLiveState(st.note || "no ticks for this market yet", "warn");
+        else krLiveState("live", "on");
+      });
+    }
+
+    function applyTick(t) {
+      if (!t || t.symbol !== tickSymbol || tickSymbol !== chartSymbol || !(t.price > 0)) return;
+      lastTick = t;
+      const mp = document.getElementById("metric-price");
+      if (mp && mp._v !== t.price) {
+        const prev = mp._v;
+        mp._v = t.price;
+        mp.textContent = `${ccySym()}${t.price.toFixed(priceDp(t.price))}`;
+        if (prev !== undefined) {
+          mp.classList.remove("tick-up", "tick-down"); void mp.offsetWidth;
+          mp.classList.add(t.price > prev ? "tick-up" : "tick-down");
+        }
+      }
+      if (!candleSeries || !chartBars.length) return;
+      const b = tickIntoBars(chartBars, t, TF_SECONDS[effectiveChartTimeframe()] || 0);
+      const bar = { time: b.time, open: b.open, high: b.high, low: b.low, close: b.close };
+      try { candleSeries.update(bar); } catch (e) { /* out-of-order bar: the next refresh redraws */ }
+    }
+
+    async function loadLiveTicksSwitch() {
+      const box = document.getElementById("chart-live");
+      try {
+        const d = await (await fetch("/api/live_ticks")).json();
+        liveTicksOn = !!d.enabled;
+      } catch (e) { liveTicksOn = false; }
+      if (box) box.checked = liveTicksOn;
+      startTickStream();
+    }
+
+    function initLiveTicks() {
+      const box = document.getElementById("chart-live");
+      if (!box) return;
+      const kr = document.getElementById("kr-live");
+      if (kr) kr.addEventListener("change", () => { box.checked = kr.checked; box.dispatchEvent(new Event("change")); });
+      box.addEventListener("change", async () => {
+        const want = box.checked;
+        try {
+          const res = await fetch("/api/live_ticks", { method: "POST", headers: { "Content-Type": "application/json" },
+                                                      body: JSON.stringify({ enabled: want }) });
+          const d = await res.json();
+          if (!res.ok) throw new Error(d.error || res.statusText);
+          liveTicksOn = !!d.enabled;
+        } catch (e) {
+          liveTicksOn = !want;
+          setLiveState(`couldn't switch: ${e.message}`, "warn");
+        }
+        box.checked = liveTicksOn;
+        startTickStream();
+      });
+      loadLiveTicksSwitch();
+    }
+
     function scheduleChartRefresh() {
       if (chartRefreshTimer) clearInterval(chartRefreshTimer);
       chartRefreshTimer = null;
@@ -7221,6 +7393,7 @@
     window.addEventListener("DOMContentLoaded", () => {
       initChart();
       initChartControls();
+      initLiveTicks();
       initChartFullscreen();
       loadStatus();  // picks the symbol and loads its chart
       loadDecisions();

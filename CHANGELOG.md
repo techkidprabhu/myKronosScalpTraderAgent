@@ -26,6 +26,17 @@ that heading to the new version and date, and tag the commit
   Kronos confirms a signal, only ticked patterns go on to risk and the
   order; the rest are logged as rejected ("pattern filter: ..."). Applies
   to Kronos trading, not skill-file setups. New table pattern_outcomes.
+- **Live ticks on the Live Terminal and the Command Center chart** (the
+  "Live ticks" box next to Refresh, and on the Kronos chart; one switch,
+  off by default, no restart needed). With it on, the last candle and the
+  price move with every price change the agent receives, about twice a
+  second, instead of waiting for the next 30 s / 1 min candle reload.
+  IG: taken from the around-the-clock stream the agent already runs.
+  Angel One: the agent opens Angel's SmartAPI WebSocket for the watched
+  markets (and closes it when the box is turned off). The agent writes the
+  latest tick per market to data/live/<broker>.json; the dashboard streams
+  the chart's market from there (/api/ticks). Display only - signals,
+  orders and exits don't read these ticks.
 - **Restart from the dashboard** (Settings -> Dashboard -> Allow restarting
   the agent from the dashboard; off by default, takes effect at once). A new
   Agent card at the top of the Command Center shows the version the agent is
@@ -38,6 +49,8 @@ that heading to the new version and date, and tag the commit
 - `./start.sh restart agent` / `restart dashboard` restart just one of them.
 
 ### Fixed
+- Angel One: the instrument list is now swapped in whole when it reloads, so
+  a lookup from another thread can't see it half-built.
 - **Market sentiment showed no data on IG.** The meter had benchmarks only for
   stock markets (ETF tickers like US.SPY) and none for IG's around-the-clock
   market "IG24". IG now gets index CFDs: US 500, US Tech 100, Germany 40 and

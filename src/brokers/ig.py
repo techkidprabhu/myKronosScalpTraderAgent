@@ -576,6 +576,24 @@ class IGClient(BrokerClient):
                 logger.exception("IG stream could not start - using history candles")
                 self.stream = None
 
+    # ---- live ticks (display only: the Live Terminal) -------------------
+    def start_live_ticks(self, symbols: list[str]) -> str | None:
+        """The around-the-clock stream already carries every watched
+        market's ticks, so there is nothing extra to subscribe."""
+        if getattr(self, "stream", None) is None:
+            return "IG live ticks come from the around-the-clock stream, which isn't running"
+        return None
+
+    def live_quotes(self) -> dict:
+        stream = getattr(self, "stream", None)
+        return dict(getattr(stream, "quotes", {}) or {}) if stream is not None else {}
+
+    def live_status(self) -> dict:
+        stream = getattr(self, "stream", None)
+        if stream is None:
+            return {"status": "no stream"}
+        return {"status": stream.status, "symbols": len(stream.subs)}
+
     def watch(self, epics: list[str]) -> list[str]:
         """Stream these markets: load their saved candles, fetch history only
         for what is missing, and subscribe. Returns the markets watched."""
