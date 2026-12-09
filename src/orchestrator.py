@@ -1878,6 +1878,10 @@ class Orchestrator:
         now = now if now is not None else time.time()
         interval = self.config.get("polling_interval_seconds", 60)
 
+        pub = getattr(self, "_live_pub", None)
+        if pub is not None:
+            pub.symbols = list(self.workers)     # the Live Terminal's ticks follow the watched markets
+
         if not self.check_broker(now):
             return  # every broker call would fail - wait for the reconnect
 
@@ -2379,12 +2383,24 @@ class Orchestrator:
             logger.info("Manual %s %s: %s", req["action"], req["symbol"], result)
             self.audit_log.finish_manual_order(req["id"], ok, str(result))
 
+    def _start_live_ticks(self):
+        """Display-only tick feed for the dashboard's Live Terminal. The
+        thread idles until the Live ticks switch is on (src/live_ticks.py)."""
+        try:
+            from src import live_ticks
+            self._live_pub = live_ticks.Publisher(self.broker_name, lambda: self.broker)
+            self._live_pub.symbols = list(self.workers)
+            self._live_pub.start()
+        except Exception:  # noqa: BLE001
+            logger.exception("Could not start the live ticks publisher")
+
     def run_forever(self):
         interval = self.config.get("polling_interval_seconds", 60)
         monitor_interval = self.config.get("trailing_stop", {}).get("check_interval_seconds", 20)
         logger.info("Starting orchestrator loop (scan interval=%ss, position monitor=%ss, follow market=%s)",
                     interval, monitor_interval, self.follow_market)
         state: dict = {}
+        self._start_live_ticks()
         while True:
             try:
                 self.run_cycle(state)

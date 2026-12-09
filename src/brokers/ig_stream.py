@@ -184,6 +184,7 @@ class IGStream:
         self.status_since = time.time()
         self.subs: dict[str, object] = {}
         self.last: dict[str, tuple[float, float]] = {}       # epic -> (mid, when)
+        self.quotes: dict[str, dict] = {}                     # epic -> latest tick, for the Live Terminal
         self.errors: dict[str, str] = {}
         self.lock = threading.RLock()
 
@@ -264,7 +265,10 @@ class IGStream:
         l = mid(bl, ol, min(o, c))
         minute = int(utm) - int(utm) % 60_000
         self.store.on_minute(epic, minute, o, max(h, o, c), min(l, o, c), c, _num(get("CONS_TICK_COUNT")) or 0.0)
-        self.last[epic] = (c, time.time())
+        now = time.time()
+        self.last[epic] = (c, now)
+        # latest tick for the Live Terminal (display only)
+        self.quotes[epic] = {"price": c, "bid": bc, "ask": oc, "ts_ms": int(utm), "at": now}
 
     def price(self, epic: str, max_age_s: float = 60) -> float | None:
         v = self.last.get(epic)
