@@ -129,6 +129,8 @@ class AuditLog:
         # query this database concurrently without lock contention.
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.executescript(SCHEMA)
+        from src.pattern_filter import OUTCOME_SCHEMA      # each pattern's follow-through (pattern filter card)
+        self.conn.executescript(OUTCOME_SCHEMA)
         existing = {row[1] for row in self.conn.execute("PRAGMA table_info(positions)")}
         for col, col_type in _POSITION_MIGRATIONS.items():
             if col not in existing:

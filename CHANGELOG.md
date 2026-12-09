@@ -20,6 +20,16 @@ that heading to the new version and date, and tag the commit
   subscribes the watched codes to OpenD's quote push (one subscription
   slot each) and the charts move with every price change. Codes dropped
   from the watch list are unsubscribed after moomoo's one-minute minimum.
+- **Pattern filter** (Command Center card; off by default, per broker, no
+  restart). A table of every candlestick pattern and direction with its
+  record: how often price had moved its way 1, 2 and 3 candles after it
+  fired (every detection, traded or not), a test over stored candles, how
+  often Kronos confirmed it, and its closed trades' win rate and P&L, with a
+  suggestion (winning / good follow-through / coin flip / weak / losing /
+  too little data). Tick the patterns to trade, save, and switch on: after
+  Kronos confirms a signal, only ticked patterns go on to risk and the
+  order; the rest are logged as rejected ("pattern filter: ..."). Applies
+  to Kronos trading, not skill-file setups. New table pattern_outcomes.
 - **Live ticks on the Live Terminal and the Command Center chart** (the
   "Live ticks" box next to Refresh, and on the Kronos chart; one switch,
   off by default, no restart needed). With it on, the last candle and the
