@@ -16,6 +16,15 @@ that heading to the new version and date, and tag the commit
 ## [Unreleased]
 
 ### Added
+- **Indicators and trading on the Risk Model's Live market chart.** An
+  "ƒx Indicators" picker (EMA ×2, SMA ×2, VWAP, Bollinger Bands,
+  Supertrend on the price; Volume, RSI, MACD, Stochastic below the chart),
+  each with editable settings, saved in the browser. Computed from the
+  chart's own candles, so they move with live ticks. Display only - the
+  agent's indicator filter is unchanged. Buy / Sell / Close buttons above
+  the chart queue the same manual orders as the Positions tab, after the
+  same confirmation; the quantity defaults to your risk sizing at the
+  current stop, and the dialog warns when unsaved risk changes won't apply.
 - **Live ticks on the Risk Model's Live market chart**: with the Live
   ticks switch on, its forming candle, price and the levels drawn from it
   move with each tick (redrawn at most twice a second, never while you
