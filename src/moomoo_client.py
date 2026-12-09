@@ -618,7 +618,34 @@ class MoomooClient(BrokerClient):
         logger.info("Placing %s market close: code=%s qty=%s", direction, code, quantity)
         return self._place(code, direction, quantity, OrderType.MARKET, what="close")
 
+    # ---- live ticks (display only: the dashboard charts) -----------------
+    def start_live_ticks(self, symbols: list[str]) -> str | None:
+        """Quote pushes from OpenD for these codes. None when streaming, else
+        why not. Trading never reads them."""
+        if self.quote_ctx is None:
+            return "no moomoo quote connection"
+        ticks = getattr(self, "_ticks", None)
+        if ticks is None:
+            from moomoo import StockQuoteHandlerBase, SubType
+            from src.brokers.moomoo_ticks import MoomooTicks
+            ticks = self._ticks = MoomooTicks(self.quote_ctx, SubType.QUOTE, StockQuoteHandlerBase)
+        return ticks.set_codes([self._normalize_symbol(s) for s in symbols])
+
+    def stop_live_ticks(self):
+        ticks = getattr(self, "_ticks", None)
+        if ticks is not None:
+            ticks.stop()
+
+    def live_quotes(self) -> dict:
+        ticks = getattr(self, "_ticks", None)
+        return dict(ticks.quotes) if ticks is not None and ticks.active else {}
+
+    def live_status(self) -> dict:
+        ticks = getattr(self, "_ticks", None)
+        return ticks.summary() if ticks is not None else {"status": "stopped"}
+
     def close(self):
+        self.stop_live_ticks()
         for ctx in (getattr(self, "quote_ctx", None), getattr(self, "trade_ctx", None)):
             if ctx is not None:
                 try:

@@ -2,7 +2,8 @@
 Live ticks for the dashboard's Live Terminal - display only.
 
 The agent already receives every price change for the markets it watches
-(IG: the around-the-clock Lightstreamer stream; Angel One: its WebSocket,
+(IG: the around-the-clock Lightstreamer stream; Angel One: its WebSocket;
+moomoo: OpenD quote push -
 started here on demand). This module hands the latest tick per market to
 the dashboard, which runs in another process:
 
@@ -10,6 +11,8 @@ the dashboard, which runs in another process:
                  {"broker", "ts", "status", "note", "quotes": {symbol: tick}}
   dashboard      /api/ticks streams the active chart symbol's tick to the
                  browser (server-sent events), which moves the forming candle
+
+moomoo: OpenD quote push for the watched codes (src/brokers/moomoo_ticks.py).
 
 Off by default. The Live Terminal's "Live ticks" switch writes
 data/live_ticks.json; the agent notices within a second, no restart. With

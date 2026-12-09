@@ -16,6 +16,10 @@ that heading to the new version and date, and tag the commit
 ## [Unreleased]
 
 ### Added
+- **Live ticks for moomoo** too: with the Live ticks switch on, the agent
+  subscribes the watched codes to OpenD's quote push (one subscription
+  slot each) and the charts move with every price change. Codes dropped
+  from the watch list are unsubscribed after moomoo's one-minute minimum.
 - **Pattern filter** (Command Center card; off by default, per broker, no
   restart). A table of every candlestick pattern and direction with its
   record: how often price had moved its way 1, 2 and 3 candles after it
