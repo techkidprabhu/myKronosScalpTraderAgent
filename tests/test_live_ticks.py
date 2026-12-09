@@ -253,3 +253,4 @@ def test_live_terminal_has_the_switch():
     html = (ROOT / "dashboard" / "templates" / "index.html").read_text()
     assert 'id="chart-live"' in html and "/api/ticks?symbol=" in html and "candleSeries.update(bar)" in html
     assert 'id="kr-live"' in html and "startHeroTicks" in html          # the Command Center chart too
+    assert 'id="rm-live"' in html and "startRmTicks" in html            # and the Risk Model's live chart

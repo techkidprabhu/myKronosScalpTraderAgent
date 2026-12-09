@@ -16,6 +16,11 @@ that heading to the new version and date, and tag the commit
 ## [Unreleased]
 
 ### Added
+- **Live ticks on the Risk Model's Live market chart**: with the Live
+  ticks switch on, its forming candle, price and the levels drawn from it
+  move with each tick (redrawn at most twice a second, never while you
+  drag a line). The broker price check behind that chart drops from every
+  3 s to every 15 s while ticks are flowing.
 - **Live ticks for moomoo** too: with the Live ticks switch on, the agent
   subscribes the watched codes to OpenD's quote push (one subscription
   slot each) and the charts move with every price change. Codes dropped

@@ -2044,3 +2044,4 @@ th[aria-sort="descending"] .tk-sort-icon::before { content: "▼" / ""; }
 .pfl-v-mixed { color: #f59e0b; }
 .pfl-v-few { opacity: .7; }
 .pfl-skill { font-weight: 600; opacity: .75; }
+.rm-live-wrap { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
