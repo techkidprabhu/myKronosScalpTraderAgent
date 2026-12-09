@@ -16,6 +16,22 @@ that heading to the new version and date, and tag the commit
 ## [Unreleased]
 
 ### Added
+- **NSE screening from Market Lab's ideas** (Angel One / Zerodha; all off
+  by default; see THIRD_PARTY_NOTICES.md):
+  - `screener.sources: [fno]` - every NSE stock with futures (218 today),
+    read from the broker's own instrument list (NSE's dummy test symbols
+    and index futures left out).
+  - `screener.momentum` - move since today's open as a share of the
+    stock's normal daily range, and broke-yesterday's-high/low flags, from
+    one bulk quote per stock (quotes now carry the day's open/high/low).
+    rank: strongest toward a direction the broker trades first, and only
+    the top `check_top` get the per-stock candle fetch; only: also drop
+    moves under `min_displacement`.
+  - Sector strength (`momentum.use_sectors`): Market Lab's NSE sector
+    groups, industries from NSE's Nifty 500 list (downloaded weekly, or
+    save the CSV as data/ind_nifty500list.csv), each sector's move against
+    the whole list's.
+  - Screener columns "Since open" and "Sector", and a sector summary.
 - **CPR in the screener, and a CPR direction filter** (both off by default,
   per broker). `cpr.screen: log | rank | only` reads today's two-day CPR
   relationship for the top candidates: rank puts stocks whose bias points a

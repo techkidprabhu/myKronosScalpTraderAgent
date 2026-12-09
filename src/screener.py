@@ -20,7 +20,7 @@ import time
 
 import pandas as pd
 
-from src import base_breakout, cpr
+from src import base_breakout, cpr, momentum
 from src.orchestrator import bars_to_df
 from src.moomoo_client import MoomooClient, _num
 
@@ -171,11 +171,57 @@ class Screener:
         self.cpr_cfg = cpr.screen_settings(config)
         self.cpr_levels_cfg = cpr.settings(config)
         self.allow_short = bool((config.get("risk") or {}).get("allow_short", False))
+        # Intraday strength (src/momentum.py): move since the open against the
+        # stock's normal daily range, and its sector's strength. off = as before.
+        self.mom_cfg = momentum.settings(config)
+        self._quotes: dict[str, dict] = {}
+        self._mom: dict[str, dict] = {}
+        self._mom_summary: dict | None = None
+        self.sector_map = None          # src.nse_sectors.SectorMap, created on first use
         self.daily_store = None
         self._daily = None
         # What the last run saw, for the dashboard: every candidate that
         # passed the filters, with its readings, score and whether it was picked.
         self.last_report: dict | None = None
+
+    def _momentum(self, symbols: list[str]) -> list[str]:
+        """Intraday strength for every prefiltered symbol from its bulk quote
+        and kept daily candles; in rank / only mode, returns the symbols in
+        that order (only: just the passing ones), cut to check_top so only
+        those are fetched candle by candle. log mode keeps the list as is."""
+        cfg = self.mom_cfg
+        rows = []
+        for sym in symbols:
+            q = self._quotes.get(sym) or {}
+            normal, prev = None, {}
+            try:
+                normal, prev = momentum.normal_range_pct(self._daily.get(sym, cfg["range_days"] + 2), cfg["range_days"])
+            except Exception:
+                logger.warning("Daily candles unavailable for %s - no normal range", sym, exc_info=True)
+            rows.append({"symbol": sym, **momentum.reading(q, normal, prev)})
+        summary = {}
+        if cfg["use_sectors"]:
+            if self.sector_map is None:
+                from src.nse_sectors import SectorMap
+                self.sector_map = SectorMap()
+            self.sector_map.refresh()
+            summary = momentum.add_sectors(rows, self.sector_map.sector)
+            summary["sector_note"] = self.sector_map.note
+        for r in rows:
+            momentum.score(r, cfg, allow_long=True, allow_short=self.allow_short)
+        keys = ("from_open_pct", "normal_range_pct", "displacement", "day_change_pct", "broke",
+                "sector", "sector_strength", "mom_side", "mom_score", "mom_pass")
+        self._mom = {r["symbol"]: {k: r[k] for k in keys if k in r} for r in rows}
+        if summary.get("sectors"):
+            top = sorted(summary["sectors"].items(), key=lambda kv: -kv[1]["strength"])
+            summary["sectors"] = [{"sector": k, **v} for k, v in top]
+        self._mom_summary = {**summary, "measured": sum(1 for r in rows if r.get("displacement") is not None),
+                             "of": len(rows)}
+        logger.info("Intraday strength: %d/%d stocks measured%s", self._mom_summary["measured"], len(rows),
+                    f", strongest sector {summary['sectors'][0]['sector']}" if summary.get("sectors") else "")
+        if cfg["mode"] in ("rank", "only"):
+            return [r["symbol"] for r in momentum.order(rows, cfg)][: cfg["check_top"]]
+        return symbols
 
     def _add_cpr(self, candidates: list[dict]) -> None:
         """Today's CPR reading for the top `check_top` candidates (daily
@@ -278,6 +324,7 @@ class Screener:
                 survivors.extend(batch)
                 continue
             for _, row in snaps.iterrows():
+                self._quotes[str(row["code"])] = row.to_dict()
                 price = _num(row.get("last_price"))
                 volume = _num(row.get("volume"))   # None: broker has no volume in quotes (IG)
                 if price is None or price <= 0:
@@ -303,8 +350,11 @@ class Screener:
         candidates = []
         base_on = self.base_cfg["mode"] != "off"
         cpr_on = self.cpr_cfg["screen"] != "off"
-        if (base_on or cpr_on) and self._daily is None:
+        mom_on = self.mom_cfg["mode"] != "off"
+        if (base_on or cpr_on or mom_on) and self._daily is None:
             self._daily = base_breakout.DailyHistory(self.broker, self.daily_store)
+        if mom_on and prefiltered:
+            prefiltered = self._momentum(prefiltered)
         for symbol in prefiltered:
             try:
                 bars = self.broker.get_historical_bars(
@@ -340,6 +390,8 @@ class Screener:
                     cand["relative_volume"] = compute_relative_volume(
                         df, int(sc["rvol_recent"]), int(sc["rvol_period"]))
                     cand["squeeze"] = compute_squeeze(df, int(sc["squeeze_period"]))
+                if mom_on:
+                    cand.update(self._mom.get(symbol, {}))
                 if base_on:
                     daily = self._daily.get(symbol, self.base_cfg["history_days"])
                     cand.update(base_breakout.analyse(daily, self.base_cfg))
@@ -369,6 +421,8 @@ class Screener:
                 c["base_bucket"] = base_breakout.bucket(c, self.base_cfg)
             if self.base_cfg["mode"] in ("rank", "only"):
                 candidates = base_breakout.order(candidates, self.base_cfg)
+        if mom_on and self.mom_cfg["mode"] in ("rank", "only"):
+            candidates = momentum.order(candidates, self.mom_cfg)
         if cpr_on and candidates:
             self._add_cpr(candidates)
             if self.cpr_cfg["screen"] in ("rank", "only"):
@@ -380,7 +434,9 @@ class Screener:
             "benchmark": benchmark, "benchmark_return_pct": bench_ret,
             "rs_lookback": int(self.score_cfg["rs_lookback"]),
             "cpr_mode": self.cpr_cfg["screen"], "allow_short": self.allow_short,
+            "momentum": ({"mode": self.mom_cfg["mode"], **(self._mom_summary or {})} if mom_on else None),
             "ranked_by": ("cpr_bias" if self.cpr_cfg["screen"] in ("rank", "only")
+                          else "momentum" if self.mom_cfg["mode"] in ("rank", "only")
                           else "base_stage" if self.base_cfg["mode"] in ("rank", "only")
                           else "score" if self.score_mode == "rank" else "atr_pct"),
             "base_mode": self.base_cfg["mode"],

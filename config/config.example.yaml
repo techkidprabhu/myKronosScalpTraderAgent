@@ -236,8 +236,19 @@ screener:
   #   hot_list      most traded / searched / in the news
   #   movers_5min   biggest moves over the last 5 minutes
   #   short_selling biggest change in short volume (daily data, max 35)
-  sources: []              # e.g. [top_gainers, movers_5min, hot_list]
+  sources: []              # e.g. [top_gainers, movers_5min, hot_list] (moomoo) or [fno] (Angel One / Zerodha:
+                           #   every NSE stock with futures, ~200, from the broker's instrument list)
   per_source: 30
+  # Intraday strength (Angel One / Zerodha - needs the day's open in quotes).
+  # Move since today's open as a share of the stock's normal daily range,
+  # plus its sector's strength against the whole list. Idea and sector map
+  # from Market Lab (github.com/heysanjeevv/market-lab, MIT).
+  momentum:
+    mode: off              # off | log | rank (strongest first, only top check_top get candles) | only
+    min_displacement: 0.25 # only: moved at least 0.25 x a normal day's range since the open, our way
+    use_sectors: true      # NSE sectors; industries from NSE's Nifty 500 list, downloaded weekly
+    check_top: 40
+    range_days: 20
 
   # Stock score - ranks the candidates that pass the filters above on
   # three things scalpers look for, measured on the agent's own

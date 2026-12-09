@@ -311,9 +311,35 @@ class AngelClient(BrokerClient):
                 for q in data.get("fetched", []) or []:
                     rows.append({"code": tokens.get(str(q.get("symbolToken")), q.get("tradingSymbol")),
                                  "last_price": _num(q.get("ltp")), "volume": _num(q.get("tradeVolume")),
-                                 "prev_close_price": _num(q.get("close"))})
+                                 "prev_close_price": _num(q.get("close")), "open_price": _num(q.get("open")),
+                                 "high_price": _num(q.get("high")), "low_price": _num(q.get("low"))})
                 time.sleep(0.35)
-        return pd.DataFrame(rows, columns=["code", "last_price", "volume", "prev_close_price"])
+        return pd.DataFrame(rows, columns=["code", "last_price", "volume", "prev_close_price",
+                                           "open_price", "high_price", "low_price"])
+
+    # Index futures, not stocks - left out of the F&O stock list.
+    INDEX_UNDERLYINGS = {"NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "NIFTYNXT50", "SENSEX", "BANKEX"}
+    MARKET_LISTS = ("fno",)
+
+    @staticmethod
+    def _real_stock(name: str) -> bool:
+        """NSE lists dummy test instruments (011NSETEST, ...) among the futures."""
+        return bool(name) and "NSETEST" not in name
+
+    def get_market_list(self, source: str, count: int = 0) -> list[str]:
+        """fno: every stock with futures on NSE (about 200, the most liquid),
+        from the instrument list this adapter already downloads. `count` is
+        ignored - the list isn't ranked."""
+        if source != "fno":
+            raise ValueError(f"unknown market list {source!r} (Angel One has: fno)")
+        self._load_scrip()
+        names = {str(r.get("name") or "").upper() for r in self._scrip.values()
+                 if r.get("exch_seg") == "NFO" and r.get("instrumenttype") == "FUTSTK"}
+        out = []
+        for n in sorted(names - self.INDEX_UNDERLYINGS):
+            if self._real_stock(n) and f"NSE.{n}-EQ" in self._scrip:
+                out.append(f"NSE.{n}")
+        return out
 
     def list_market_symbols(self) -> list[str]:
         self._load_scrip()
