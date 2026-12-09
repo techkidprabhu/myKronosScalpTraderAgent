@@ -1547,6 +1547,104 @@ def api_focus_mode():
                     "state": _kv(focus.STATE_KEY) or {}})
 
 
+# ---- Pattern filter: trade only the patterns you pick ----------------------------
+PATTERN_FILTER_PATH = None          # None = data/pattern_filter.json (tests point it elsewhere)
+PATTERN_TEST_SYMBOLS = 8
+PATTERN_TEST_BARS = 500
+PATTERN_TEST_CACHE_SECONDS = 900
+_pattern_test_cache: dict = {}      # (broker, timeframe) -> (ts, result)
+
+
+def _pattern_test_frames(spec, timeframe: str) -> tuple[dict, str]:
+    """Candles to test the detectors on, and where they came from. IG: the
+    agent's saved candle files only (no price-history allowance used).
+    Others: the last PATTERN_TEST_BARS candles of the markets the agent
+    watched lately."""
+    from src.brokers import ig_stream
+    frames: dict = {}
+    if spec.adapter == "ig":
+        for f in sorted(ig_stream.CANDLE_DIR.glob(f"*__{timeframe}.csv")):
+            try:
+                frames[f.stem.rsplit("__", 1)[0]] = bars_to_df(pd.read_csv(f)).tail(PATTERN_TEST_BARS * 4)
+            except Exception:  # noqa: BLE001
+                continue
+        return frames, "the candles the agent saved from IG's stream"
+    client = get_broker()
+    if client is None:
+        return frames, "no broker connection"
+    try:
+        conn = get_db()
+        syms = [r[0] for r in conn.execute(
+            "SELECT symbol, MAX(ts) m FROM snapshots WHERE stage = 'scanning' GROUP BY symbol ORDER BY m DESC LIMIT ?",
+            (PATTERN_TEST_SYMBOLS,))]
+        if len(syms) < PATTERN_TEST_SYMBOLS:
+            syms += [r[0] for r in conn.execute(
+                "SELECT epic, MAX(ts) m FROM decisions GROUP BY epic ORDER BY m DESC LIMIT ?",
+                (PATTERN_TEST_SYMBOLS,)) if r[0] not in syms]
+        conn.close()
+    except sqlite3.Error:
+        syms = []
+    for sym in syms[:PATTERN_TEST_SYMBOLS]:
+        try:
+            frames[sym] = drop_unclosed_bar(bars_to_df(client.get_historical_bars(sym, timeframe, PATTERN_TEST_BARS)),
+                                            timeframe)
+        except Exception:  # noqa: BLE001
+            continue
+    return frames, "recent candles of the markets the agent watched"
+
+
+@app.route("/api/pattern_filter", methods=["GET", "POST"])
+def api_pattern_filter():
+    """Each pattern's record (follow-through 1-3 candles on, Kronos, closed
+    trades) and the filter for the selected broker. POST {enabled, allowed}.
+    ?test=1 also runs the detectors over stored candles (cached 15 min)."""
+    from src import pattern_filter, trading_mode
+    spec = current_spec()
+    if request.method == "POST":
+        data = request.get_json(silent=True) or {}
+        allowed = data.get("allowed")
+        if not isinstance(data.get("enabled"), bool) or not isinstance(allowed, list) \
+                or not all(isinstance(k, str) and ":" in k and len(k) < 80 for k in allowed):
+            return jsonify({"error": "expected {enabled: true/false, allowed: [\"pattern:BUY\", ...]}"}), 400
+        try:
+            pattern_filter.write(spec.name, data["enabled"], allowed, PATTERN_FILTER_PATH)
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        logger.info("Pattern filter for %s %s from the dashboard (%d allowed)", spec.name,
+                    "on" if data["enabled"] else "off", len(allowed))
+    cfg = load_config()
+    tf = cfg.get("timeframe", "MIN_3")
+    days = _int_param(request.args, "days", 30, 1, 365)
+    tested, test_info = None, None
+    if request.args.get("test") == "1":
+        hit = _pattern_test_cache.get((spec.name, tf))
+        if hit and time.time() - hit[0] < PATTERN_TEST_CACHE_SECONDS and request.args.get("fresh") != "1":
+            tested, test_info = hit[1]
+        else:
+            frames, source = _pattern_test_frames(spec, tf)
+            tested = pattern_filter.backtest(frames)
+            test_info = {"markets": len(frames), "candles": int(sum(len(f) for f in frames.values())),
+                         "source": source, "at": time.time()}
+            _pattern_test_cache[(spec.name, tf)] = (time.time(), (tested, test_info))
+    rows, error = [], None
+    try:
+        conn = get_db()
+        try:
+            rows = pattern_filter.stats(conn, days=days, tested=tested,
+                                        threshold=float(cfg.get("kronos_confidence_threshold", 0.62)))
+        finally:
+            conn.close()
+    except sqlite3.Error as exc:
+        error = str(exc)
+    sw = pattern_filter.read(spec.name, PATTERN_FILTER_PATH)
+    return jsonify({**sw, "broker": spec.name, "timeframe": tf, "days": days, "rows": rows, "test": test_info,
+                    "error": error, "horizons": list(pattern_filter.HORIZONS),
+                    "verdict_horizon": pattern_filter.VERDICT_HORIZON,
+                    "thresholds": {"min_trades": pattern_filter.MIN_TRADES, "min_samples": pattern_filter.MIN_SAMPLES,
+                                   "good_pct": pattern_filter.GOOD_PCT, "weak_pct": pattern_filter.WEAK_PCT},
+                    "mode": trading_mode.read()["mode"]})
+
+
 @app.route("/api/rules", methods=["GET", "POST"])
 def api_rules():
     """GET: your rules file, parsed, with today's counts. POST {text}: save it

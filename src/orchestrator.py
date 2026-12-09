@@ -45,6 +45,7 @@ from src import focus
 from src import version as code_version
 from src.kronos_agent import DEFAULT_OPTIONS, KronosAgent, is_default, kronos_options
 from src.market import BAR_DURATION, drop_unclosed_bar, is_market_open, market_timezone, trading_day_timezone
+from src import pattern_filter
 from src.patterns import PatternSignal, scan
 from src.kronos_indicators.indicators import atr as atr_series
 from src.risk import EntryPlan, RiskConfig, RiskManager, open_risk_at_stops
@@ -363,6 +364,7 @@ class SymbolWorker:
             return
 
         signals = scan(df)
+        self._record_pattern_outcomes(df, signals + ([extra_signal] if extra_signal is not None else []))
         if not signals and extra_signal is None:
             return
 
@@ -382,6 +384,18 @@ class SymbolWorker:
         if rules_verdict is not None and not rules_verdict.passed:
             return
         return {"df": df, "signal": signal, "last_close": float(last_close), "ind_verdict": ind_verdict}
+
+    def _broker_label(self) -> str:
+        return self.global_cfg.get("_broker_name") or getattr(self.broker, "name", "broker")
+
+    def _record_pattern_outcomes(self, df, signals):
+        """Every detection's follow-through 1-3 candles on, traded or not -
+        the record the pattern filter card shows."""
+        try:
+            pattern_filter.update_outcomes(self.audit_log.conn, self.symbol, self.timeframe, df)
+            pattern_filter.record_detections(self.audit_log.conn, self.symbol, self.timeframe, df, signals)
+        except Exception:  # noqa: BLE001
+            logger.debug("Recording pattern outcomes failed", exc_info=True)
 
     def finish_signal(self, ctx: dict, result, kronos_ms: float | None = None):
         """Everything after Kronos answered (or failed): threshold, risk,
@@ -423,6 +437,17 @@ class SymbolWorker:
                 confirmed, confidence, None, reason, "rejected", details=kx or None,
             )
             self.reporter.report_rejected(self.symbol, signal.name, reason)
+            return
+
+        # Pattern filter (Command Center; off by default): only the patterns
+        # you picked go on to risk and the order. Kronos's verdict is kept.
+        ok, why = pattern_filter.check(self._broker_label(), signal.name, signal.direction)
+        if not ok:
+            self.audit_log.log_decision(
+                self.symbol, signal.name, signal.direction, signal.strength,
+                confirmed, confidence, False, why, "rejected", details=kx or None,
+            )
+            self.reporter.report_rejected(self.symbol, signal.name, why)
             return
 
         allowed, risk_reason = self._risk_check(signal.direction)

@@ -303,6 +303,44 @@
         <div id="fm-cands" class="tm-setups" hidden></div>
       </section>
 
+      <section class="cc-card tm-card pfl-card" id="pfl-card" aria-labelledby="pfl-h">
+        <div class="tm-row">
+          <div class="tm-title">
+            <h2 id="pfl-h">Pattern filter</h2>
+            <p class="cc-muted" id="pfl-explain">Loading…</p>
+          </div>
+          <div class="tm-switch" role="radiogroup" aria-labelledby="pfl-h">
+            <button type="button" role="radio" id="pfl-off" aria-checked="true" onclick="pflSwitch(false)">Every pattern</button>
+            <button type="button" role="radio" id="pfl-on" aria-checked="false" onclick="pflSwitch(true)">Only the ones I pick</button>
+          </div>
+        </div>
+        <div class="pfl-tools">
+          <label>Record of the last <select id="pfl-days" onchange="pflLoad()">
+            <option value="7">7 days</option><option value="30" selected>30 days</option><option value="90">90 days</option></select></label>
+          <button type="button" class="btn-sm" id="pfl-test" onclick="pflLoad(true)">Test on stored candles</button>
+          <button type="button" class="btn-sm" id="pfl-suggest" onclick="pflSuggest()">Pick the suggested ones</button>
+          <span class="pfl-spacer"></span>
+          <span class="cc-muted" id="pfl-dirty" hidden>Unsaved changes</span>
+          <button type="button" class="btn-sm" id="pfl-revert" onclick="pflRevert()" hidden>Undo</button>
+          <button type="button" class="btn-sm pfl-save" id="pfl-save" onclick="pflSave()" disabled>Save picks</button>
+        </div>
+        <p class="cc-muted pfl-note" id="pfl-testinfo" hidden></p>
+        <div class="scr-wrap"><table class="cc-mini-table pfl-table" id="pfl-table" data-name="Pattern filter" data-sort="off">
+          <thead><tr>
+            <th scope="col"><span class="sr-only">Allowed</span></th>
+            <th scope="col">Pattern</th>
+            <th scope="col">Suggestion</th>
+            <th scope="col" title="Every time it fired here, traded or not: how often the close 1, 2 and 3 candles later had moved the pattern's way">Went its way after 1 · 2 · 3 candles</th>
+            <th scope="col" title="The same check run over stored candles (Test on stored candles)">Stored-candle test</th>
+            <th scope="col" title="Signals of this pattern Kronos was asked about, and how many it confirmed at your threshold">Kronos confirmed</th>
+            <th scope="col" title="Closed trades opened on this pattern">Trades won</th>
+            <th scope="col" class="num">P&amp;L</th>
+          </tr></thead>
+          <tbody id="pfl-body"><tr><td colspan="8" class="cc-muted">Loading…</td></tr></tbody>
+        </table></div>
+        <p class="cc-muted pfl-note" id="pfl-rules"></p>
+      </section>
+
       <section class="cc-card" id="cpr-card" aria-labelledby="cpr-h">
         <div class="cc-card-head">
           <h2 id="cpr-h">CPR levels <span class="cc-muted">· watching only</span></h2>
@@ -5127,6 +5165,124 @@
     }
     loadFocusMode();
     setInterval(() => { if (!document.hidden) loadFocusMode(); }, 15000);
+
+    // ---- Pattern filter: trade only the patterns you pick (per broker; off by default)
+    let pflData = null, pflPicked = new Set(), pflBusy = false;
+    const PFL_NAMES = { bullish_engulfing: "Bullish engulfing", bearish_engulfing: "Bearish engulfing", hammer: "Hammer",
+                       shooting_star: "Shooting star", inside_bar: "Inside bar", volume_breakout: "Volume breakout" };
+    const PFL_VERDICT = { win: "Winning", good: "Good follow-through", mixed: "Coin flip", few: "Too little data",
+                         weak: "Weak follow-through", lose: "Losing" };
+    const pflName = n => PFL_NAMES[n] || String(n).replace(/_/g, " ");
+    const pflSame = (a, b) => a.size === b.size && [...a].every(k => b.has(k));
+    function pflPct(ft, k) {
+      if (!ft || ft[`right${k}`] == null) return '<span class="cc-muted">—</span>';
+      const v = ft[`right${k}`], cls = v >= 55 ? "pfl-up" : v <= 45 ? "pfl-down" : "";
+      return `<span class="${cls}" title="${ft[`n${k}`]} times · average ${ft[`avg${k}`] > 0 ? "+" : ""}${ft[`avg${k}`]}%">${v.toFixed(0)}%</span>`;
+    }
+    function pflDirty() {
+      const dirty = pflData && !pflSame(pflPicked, new Set(pflData.allowed || []));
+      document.getElementById("pfl-dirty").hidden = !dirty;
+      document.getElementById("pfl-revert").hidden = !dirty;
+      document.getElementById("pfl-save").disabled = !dirty || pflBusy;
+      return dirty;
+    }
+    function pflRender(d, keepPicks) {
+      pflData = d;
+      if (!keepPicks) pflPicked = new Set(d.allowed || []);
+      const on = !!d.enabled;
+      document.getElementById("pfl-on").setAttribute("aria-checked", String(on));
+      document.getElementById("pfl-off").setAttribute("aria-checked", String(!on));
+      document.getElementById("pfl-card").classList.toggle("tm-on", on);
+      const n = (d.allowed || []).length;
+      let text = on
+        ? `On for ${tmEsc(d.broker)}: after Kronos confirms a signal, only the ${n} pattern${n === 1 ? "" : "s"} ticked below go on to risk and the order. The rest are logged as rejected, so their record keeps growing.`
+        : `Off for ${tmEsc(d.broker)}: every pattern Kronos confirms can trade. Tick the ones that work, save, then switch on.`;
+      if (d.mode && d.mode !== "kronos") text += " Trades are decided by a skill file right now, so this filter waits until you switch back to Kronos.";
+      document.getElementById("pfl-explain").innerHTML = text;
+      const t = d.thresholds || {};
+      document.getElementById("pfl-rules").textContent =
+        `Suggestions: Winning = at least ${t.min_trades} closed trades, more won than lost and P&L above zero. ` +
+        `Losing = at least ${t.min_trades} trades and P&L below zero. Otherwise, with at least ${t.min_samples} detections, ` +
+        `good follow-through = price ${d.verdict_horizon} candles later had moved the pattern's way ${t.good_pct}% of the time or more, weak = ${t.weak_pct}% or less. ` +
+        `${tmEsc(d.timeframe)} candles. Past results don't guarantee the next trade.`;
+      const ti = document.getElementById("pfl-testinfo");
+      ti.hidden = !d.test;
+      if (d.test) ti.textContent = d.test.markets
+        ? `Stored-candle test: ${d.test.candles.toLocaleString()} candles on ${d.test.markets} market${d.test.markets === 1 ? "" : "s"} (${d.test.source}), ${fmTime(d.test.at)}.`
+        : `Stored-candle test: no candles found (${d.test.source}).`;
+      const body = document.getElementById("pfl-body");
+      body.innerHTML = (d.rows || []).map(r => {
+        const k = r.kronos, tr = r.trades, picked = pflPicked.has(r.key);
+        const dir = r.direction === "BUY" ? '<span class="pfl-dir pfl-buy">BUY</span>' : '<span class="pfl-dir pfl-sell">SELL</span>';
+        const live = r.live ? `${pflPct(r.live, 1)} · ${pflPct(r.live, 2)} · ${pflPct(r.live, 3)} <span class="cc-muted">of ${r.live.samples}</span>`
+                            : '<span class="cc-muted">none yet</span>';
+        const test = r.test ? `${pflPct(r.test, d.verdict_horizon)} <span class="cc-muted">of ${r.test.samples}</span>`
+                            : '<span class="cc-muted">—</span>';
+        const kr = k ? `${k.confirmed} of ${k.asked}` : '<span class="cc-muted">—</span>';
+        const trs = tr ? `${tr.wins} of ${tr.count} <span class="cc-muted">(${tr.win_pct.toFixed(0)}%)</span>` : '<span class="cc-muted">—</span>';
+        const pnl = tr ? `<span class="${tr.pnl > 0 ? "pfl-up" : tr.pnl < 0 ? "pfl-down" : ""}">${tr.pnl > 0 ? "+" : ""}${tr.pnl.toFixed(2)}</span>` : "";
+        return `<tr class="${picked ? "pfl-picked" : ""}">
+          <td><input type="checkbox" id="pfl-${tmEsc(r.key)}" data-key="${tmEsc(r.key)}" ${picked ? "checked" : ""} aria-label="Allow ${tmEsc(pflName(r.pattern))} ${r.direction}"></td>
+          <td><label for="pfl-${tmEsc(r.key)}">${tmEsc(pflName(r.pattern))}</label> ${dir}</td>
+          <td><span class="pfl-verdict pfl-v-${r.verdict}">${PFL_VERDICT[r.verdict] || r.verdict}</span><div class="cc-muted pfl-why">${tmEsc(r.why)}</div></td>
+          <td>${live}</td><td>${test}</td><td>${kr}</td><td>${trs}</td><td class="num">${pnl}</td></tr>`;
+      }).join("") || '<tr><td colspan="8" class="cc-muted">No patterns yet.</td></tr>';
+      body.querySelectorAll("input[type=checkbox]").forEach(cb => cb.addEventListener("change", () => {
+        cb.checked ? pflPicked.add(cb.dataset.key) : pflPicked.delete(cb.dataset.key);
+        cb.closest("tr").classList.toggle("pfl-picked", cb.checked);
+        pflDirty();
+      }));
+      pflDirty();
+    }
+    async function pflLoad(test) {
+      const days = document.getElementById("pfl-days").value;
+      const btn = document.getElementById("pfl-test");
+      const wantTest = test || (pflData && pflData.test);
+      if (test) { btn.disabled = true; btn.textContent = "Testing…"; }
+      try {
+        const res = await fetch(`/api/pattern_filter?days=${days}${wantTest ? "&test=1" : ""}${test ? "&fresh=1" : ""}`, { cache: "no-store" });
+        if (res.ok) pflRender(await res.json(), pflData && pflDirty());
+      } catch (e) { /* offline: keep what is shown */ }
+      finally { if (test) { btn.disabled = false; btn.textContent = "Test on stored candles"; } }
+    }
+    function pflSuggest() {
+      if (!pflData) return;
+      pflPicked = new Set((pflData.rows || []).filter(r => r.verdict === "win" || r.verdict === "good").map(r => r.key));
+      if (!pflPicked.size) uiAlert("Nothing to suggest yet", "No pattern has a winning record or good follow-through yet. Try Test on stored candles, or let the agent collect more.");
+      pflRender(pflData, true);
+    }
+    function pflRevert() { if (pflData) pflRender(pflData); }
+    async function pflPost(enabled, allowed) {
+      pflBusy = true; pflDirty();
+      try {
+        const res = await fetch("/api/pattern_filter" + (pflData && pflData.test ? "?test=1" : ""), {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled, allowed: [...allowed] }) });
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok) { uiAlert("Couldn't change the pattern filter", body.error || "The server refused the change."); return false; }
+        pflBusy = false; pflRender(body); return true;
+      } finally { pflBusy = false; pflDirty(); }
+    }
+    async function pflSave() {
+      if (!pflData) return;
+      if (pflData.enabled && !pflPicked.size) { uiAlert("Pick at least one pattern", "With the filter on and nothing ticked, no signal could trade. Switch to Every pattern instead."); return; }
+      if (pflData.enabled && !await uiConfirm("Change which patterns can trade?",
+          `From the next signal, only these can trade on ${pflData.broker}: ${[...pflPicked].map(k => { const [n, dir] = k.split(":"); return pflName(n) + " " + dir; }).join(", ")}.`,
+          { ok: "Save picks" })) return;
+      await pflPost(pflData.enabled, pflPicked);
+    }
+    async function pflSwitch(enabled) {
+      if (!pflData || pflData.enabled === enabled) return;
+      if (enabled) {
+        if (!pflPicked.size) { uiAlert("Pick patterns first", "Tick the patterns that should trade (or use Pick the suggested ones), then switch on."); return; }
+        const list = [...pflPicked].map(k => { const [n, dir] = k.split(":"); return pflName(n) + " " + dir; }).join(", ");
+        if (!await uiConfirm("Trade only the patterns you picked?",
+            `On ${pflData.broker}, after Kronos confirms a signal, only these go on to risk and the order: ${list}. Everything else is logged as rejected. Open trades aren't touched. Takes effect on the next signal.`,
+            { ok: "Switch on", danger: true })) return;
+      } else if (!await uiConfirm("Let every pattern trade again?", "Your picks are kept for next time.", { ok: "Every pattern" })) return;
+      await pflPost(enabled, pflPicked);
+    }
+    pflLoad();
+    setInterval(() => { if (!document.hidden && !pflDirty()) pflLoad(); }, 60000);
 
     // ---- Agent card: version, and restart from the dashboard (dashboard.allow_restart)
     let arBusy = false;

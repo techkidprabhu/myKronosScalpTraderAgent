@@ -16,6 +16,16 @@ that heading to the new version and date, and tag the commit
 ## [Unreleased]
 
 ### Added
+- **Pattern filter** (Command Center card; off by default, per broker, no
+  restart). A table of every candlestick pattern and direction with its
+  record: how often price had moved its way 1, 2 and 3 candles after it
+  fired (every detection, traded or not), a test over stored candles, how
+  often Kronos confirmed it, and its closed trades' win rate and P&L, with a
+  suggestion (winning / good follow-through / coin flip / weak / losing /
+  too little data). Tick the patterns to trade, save, and switch on: after
+  Kronos confirms a signal, only ticked patterns go on to risk and the
+  order; the rest are logged as rejected ("pattern filter: ..."). Applies
+  to Kronos trading, not skill-file setups. New table pattern_outcomes.
 - **Restart from the dashboard** (Settings -> Dashboard -> Allow restarting
   the agent from the dashboard; off by default, takes effect at once). A new
   Agent card at the top of the Command Center shows the version the agent is
