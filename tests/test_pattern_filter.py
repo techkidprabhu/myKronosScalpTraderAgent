@@ -79,8 +79,9 @@ def seed(log, name, direction, pnls, conf=0.7):
 
 def test_stats_join_trades_kronos_and_follow_through(tmp_path):
     log = AuditLog(str(tmp_path / "a.db"))
-    seed(log, "bullish_engulfing", "BUY", [5, 4, -2, 3, 6])                   # 4 of 5, +16
-    seed(log, "shooting_star", "SELL", [-3, -4, 1, -2, -5])                   # losing
+    seed(log, "bullish_engulfing", "BUY", [5, 4, -2, 3, 6] * 2)               # 8 of 10, +32
+    seed(log, "shooting_star", "SELL", [-3, -4, 1, -2, -5] * 2)               # losing
+    seed(log, "inside_bar", "BUY", [30, -2, -3, -1, -2] * 2)                  # 2 of 10, big winners
     log.log_decision("X", "hammer", "BUY", 0.6, False, 0.3, None, "kronos", "rejected")
     log.log_decision("X", "manual", "BUY", None, None, None, None, None, "opened", deal_id="m1")
     for i in range(25):                                                       # 18 of 25 went its way
@@ -90,15 +91,21 @@ def test_stats_join_trades_kronos_and_follow_through(tmp_path):
     log.conn.commit()
     rows = {r["key"]: r for r in pf.stats(log.conn, threshold=0.6)}
     be = rows["bullish_engulfing:BUY"]
-    assert be["trades"] == {"count": 5, "wins": 4, "pnl": 16.0, "win_pct": 80.0, "avg_pnl": 3.2}
-    assert be["kronos"] == {"asked": 5, "confirmed": 5, "confirmed_pct": 100.0} and be["verdict"] == "win"
+    assert be["trades"] == {"count": 10, "wins": 8, "pnl": 32.0, "win_pct": 80.0, "avg_pnl": 3.2}
+    assert be["kronos"] == {"asked": 10, "confirmed": 10, "confirmed_pct": 100.0} and be["verdict"] == "win"
+    ib = rows["inside_bar:BUY"]
+    assert ib["verdict"] == "mixed" and "few big winners" in ib["why"]
     assert rows["shooting_star:SELL"]["verdict"] == "lose"
     h = rows["hammer:BUY"]
     assert h["kronos"]["confirmed"] == 0 and h["live"]["right2"] == 72.0 and h["live"]["samples"] == 25
     assert h["verdict"] == "good"
     assert rows["inside_bar:SELL"]["verdict"] == "few"                         # known pattern, no data
     assert "manual:BUY" not in rows
-    order = [r["verdict"] for r in pf.stats(log.conn)]
+    seed(log, "scalp VWAP pullback", "SELL", [-1] * 10)
+    rows = {r["key"]: r for r in pf.stats(log.conn)}
+    assert rows["scalp VWAP pullback:SELL"]["filterable"] is False and rows["hammer:BUY"]["filterable"] is True
+    assert pf.stats(log.conn)[-1]["key"] == "scalp VWAP pullback:SELL"           # skill setups listed last
+    order = [r["verdict"] for r in pf.stats(log.conn) if r["filterable"]]
     assert order[0] == "win" and order[-1] == "lose"
 
 
@@ -157,7 +164,7 @@ def client(tmp_path, monkeypatch):
     shutil.copy(ROOT / "config" / "config.example.yaml", cfg_path)
     monkeypatch.setattr(dash, "CONFIG_PATH", cfg_path)
     db = tmp_path / "audit.db"
-    seed(AuditLog(str(db)), "hammer", "BUY", [1, 2, 3, 4, 5])
+    seed(AuditLog(str(db)), "hammer", "BUY", [1, 2, 3, 4, 5] * 2)
     monkeypatch.setattr(dash, "DB_PATH", db)
     monkeypatch.setattr(dash, "PATTERN_FILTER_PATH", tmp_path / "pf.json")
     dash.app.config["TESTING"] = True
@@ -170,7 +177,7 @@ def test_endpoint_reads_saves_and_validates(client):
     d = c.get("/api/pattern_filter", headers=AUTH).get_json()
     assert d["enabled"] is False and d["allowed"] == []
     rows = {r["key"]: r for r in d["rows"]}
-    assert rows["hammer:BUY"]["verdict"] == "win" and rows["hammer:BUY"]["trades"]["count"] == 5
+    assert rows["hammer:BUY"]["verdict"] == "win" and rows["hammer:BUY"]["trades"]["count"] == 10
     assert c.post("/api/pattern_filter", json={"enabled": True, "allowed": []}, headers=AUTH).status_code == 400
     assert c.post("/api/pattern_filter", json={"enabled": "on", "allowed": ["hammer:BUY"]}, headers=AUTH).status_code == 400
     assert c.post("/api/pattern_filter", json={"enabled": True, "allowed": ["hammer"]}, headers=AUTH).status_code == 400

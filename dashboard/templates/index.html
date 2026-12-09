@@ -5202,7 +5202,7 @@
       const t = d.thresholds || {};
       document.getElementById("pfl-rules").textContent =
         `Suggestions: Winning = at least ${t.min_trades} closed trades, more won than lost and P&L above zero. ` +
-        `Losing = at least ${t.min_trades} trades and P&L below zero. Otherwise, with at least ${t.min_samples} detections, ` +
+        `Losing = at least ${t.min_trades} trades and P&L below zero. Mixed = enough trades but fewer than half won. Otherwise, with at least ${t.min_samples} detections, ` +
         `good follow-through = price ${d.verdict_horizon} candles later had moved the pattern's way ${t.good_pct}% of the time or more, weak = ${t.weak_pct}% or less. ` +
         `${tmEsc(d.timeframe)} candles. Past results don't guarantee the next trade.`;
       const ti = document.getElementById("pfl-testinfo");
@@ -5222,8 +5222,8 @@
         const trs = tr ? `${tr.wins} of ${tr.count} <span class="cc-muted">(${tr.win_pct.toFixed(0)}%)</span>` : '<span class="cc-muted">—</span>';
         const pnl = tr ? `<span class="${tr.pnl > 0 ? "pfl-up" : tr.pnl < 0 ? "pfl-down" : ""}">${tr.pnl > 0 ? "+" : ""}${tr.pnl.toFixed(2)}</span>` : "";
         return `<tr class="${picked ? "pfl-picked" : ""}">
-          <td><input type="checkbox" id="pfl-${tmEsc(r.key)}" data-key="${tmEsc(r.key)}" ${picked ? "checked" : ""} aria-label="Allow ${tmEsc(pflName(r.pattern))} ${r.direction}"></td>
-          <td><label for="pfl-${tmEsc(r.key)}">${tmEsc(pflName(r.pattern))}</label> ${dir}</td>
+          <td>${r.filterable ? `<input type="checkbox" id="pfl-${tmEsc(r.key)}" data-key="${tmEsc(r.key)}" ${picked ? "checked" : ""} aria-label="Allow ${tmEsc(pflName(r.pattern))} ${r.direction}">` : ""}</td>
+          <td>${r.filterable ? `<label for="pfl-${tmEsc(r.key)}">${tmEsc(pflName(r.pattern))}</label>` : `<span class="pfl-skill">${tmEsc(pflName(r.pattern))}</span>`} ${dir}${r.filterable ? "" : '<div class="cc-muted pfl-why">skill-file setup: shown for its record, not filtered</div>'}</td>
           <td><span class="pfl-verdict pfl-v-${r.verdict}">${PFL_VERDICT[r.verdict] || r.verdict}</span><div class="cc-muted pfl-why">${tmEsc(r.why)}</div></td>
           <td>${live}</td><td>${test}</td><td>${kr}</td><td>${trs}</td><td class="num">${pnl}</td></tr>`;
       }).join("") || '<tr><td colspan="8" class="cc-muted">No patterns yet.</td></tr>';
@@ -5247,7 +5247,7 @@
     }
     function pflSuggest() {
       if (!pflData) return;
-      pflPicked = new Set((pflData.rows || []).filter(r => r.verdict === "win" || r.verdict === "good").map(r => r.key));
+      pflPicked = new Set((pflData.rows || []).filter(r => r.filterable && (r.verdict === "win" || r.verdict === "good")).map(r => r.key));
       if (!pflPicked.size) uiAlert("Nothing to suggest yet", "No pattern has a winning record or good follow-through yet. Try Test on stored candles, or let the agent collect more.");
       pflRender(pflData, true);
     }

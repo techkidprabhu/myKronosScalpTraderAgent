@@ -47,7 +47,7 @@ KNOWN = [("bullish_engulfing", "BUY"), ("bearish_engulfing", "SELL"), ("hammer",
          ("volume_breakout", "BUY"), ("volume_breakout", "SELL")]
 
 # Suggestion thresholds - shown on the card, so the user can judge them.
-MIN_TRADES = 5
+MIN_TRADES = 10
 MIN_SAMPLES = 20
 GOOD_PCT, WEAK_PCT = 55.0, 45.0
 
@@ -218,9 +218,11 @@ def verdict(row: dict) -> tuple[str, str]:
     t = row.get("trades") or {}
     if (t.get("count") or 0) >= MIN_TRADES:
         if (t.get("pnl") or 0) > 0 and (t.get("win_pct") or 0) >= 50:
-            return "win", f"winning: {t['wins']} of {t['count']} trades won"
+            return "win", f"winning: {t['wins']} of {t['count']} trades won, P&L {t['pnl']:+.2f}"
         if (t.get("pnl") or 0) < 0:
-            return "lose", f"losing: {t['count']} trades, P&L below zero"
+            return "lose", f"losing: {t['wins']} of {t['count']} trades won, P&L {t['pnl']:+.2f}"
+        return "mixed", (f"{t['wins']} of {t['count']} trades won, P&L {t['pnl']:+.2f} - "
+                         + ("profit came from a few big winners" if (t.get("pnl") or 0) > 0 else "about break-even"))
     for src, label in (("live", "after it fired here"), ("test", "on stored candles")):
         ft = row.get(src) or {}
         n, pct = ft.get(f"n{VERDICT_HORIZON}") or 0, ft.get(f"right{VERDICT_HORIZON}")
@@ -300,10 +302,12 @@ def stats(conn: sqlite3.Connection, *, days: float = 30, threshold: float = 0.6,
             name, direction = k.rsplit(":", 1)
             row(name, direction)["test"] = g
 
+    filterable = {n for n, _ in KNOWN}
     out = []
     for r in rows.values():
         r["verdict"], r["why"] = verdict(r)
+        r["filterable"] = r["pattern"] in filterable
         out.append(r)
     order = {"win": 0, "good": 1, "mixed": 2, "few": 3, "weak": 4, "lose": 5}
-    out.sort(key=lambda r: (order[r["verdict"]], r["pattern"], r["direction"]))
+    out.sort(key=lambda r: (not r["filterable"], order[r["verdict"]], r["pattern"], r["direction"]))
     return out
