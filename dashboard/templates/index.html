@@ -1635,6 +1635,10 @@
                 <button id="rm-mode-live" onclick="rmSetGraphMode('live')"><span class="live-dot" style="margin:0 5px 0 0"></span>Live market</button>
               </div>
               <select id="rm-live-symbol" class="form-control" style="display:none; width:auto; padding:4px 8px; font-size:12px;" onchange="rmLiveSymbol(this.value)" aria-label="Live symbol"></select>
+              <details id="rm-ind" class="rm-ind" style="display:none">
+                <summary><span aria-hidden="true">ƒx</span> Indicators <span id="rm-ind-count" class="rm-ind-count"></span></summary>
+                <div class="rm-ind-panel" id="rm-ind-panel" role="group" aria-label="Indicators"></div>
+              </details>
               <span id="rm-live-wrap" class="rm-live-wrap" style="display:none">
                 <label class="chart-live-toggle" data-tip="Moves the forming candle and the price with every price change the agent receives, about twice a second, instead of every few seconds. The same switch as Live ticks on the Live Terminal. Display only." data-tip-name="live ticks"><input type="checkbox" id="rm-live"> Live ticks</label>
                 <span id="rm-live-state" class="chart-live-state" aria-live="polite"></span>
@@ -1648,6 +1652,16 @@
               </label>
               <span id="rm-ref-src" class="rm-muted"></span>
             </div>
+          </div>
+          <div id="rm-trade" class="rm-trade" style="display:none" role="group" aria-label="Trade this market">
+            <span class="rm-trade-sym" id="rm-trade-sym"></span>
+            <label class="rm-inline">Quantity <input id="rm-qty" type="number" min="0" step="any" class="form-control" placeholder="" oninput="RM.qtyTouched = this.value.trim() !== ''"></label>
+            <span class="rm-muted" id="rm-qty-note"></span>
+            <span class="rm-trade-btns">
+              <button type="button" class="btn btn-buy" id="rm-buy" onclick="rmTrade('BUY')">Buy</button>
+              <button type="button" class="btn btn-sell" id="rm-sell" onclick="rmTrade('SELL')">Sell / Short</button>
+              <button type="button" class="btn" id="rm-close" onclick="rmTrade('CLOSE')" style="display:none">Close position</button>
+            </span>
           </div>
           <svg id="rm-svg" viewBox="0 0 800 420" preserveAspectRatio="none" role="img"
                aria-label="Trade model: entry, stop loss, take profit and trailing stop on an example price path"></svg>
@@ -2784,10 +2798,10 @@
       return `<button class="btn btn-sm btn-sell" onclick="openManualConfirm('CLOSE', ${i})">${label}</button>`;
     }
 
-    function openManualConfirm(action, rowIndex) {
+    function openManualConfirm(action, rowIndex, from) {
       let symbol, qty, lines;
       if (action === "CLOSE") {
-        const pos = lastPositions[rowIndex];
+        const pos = from && from.pos ? from.pos : lastPositions[rowIndex];
         if (!pos) return;
         symbol = pos.symbol;
         const exitSide = pos.side === "LONG" ? "SELL" : "BUY";
@@ -2798,15 +2812,17 @@
                                      : "This holding isn't managed by the agent - a market close is sent as-is.",
              pos.current_price ? `Last price ${fmtPrice(pos.current_price)}.` : ""];
       } else {
-        symbol = (document.getElementById("manual-symbol").value.trim() || activeSymbol || "").toUpperCase();
+        symbol = from && from.symbol ? from.symbol.toUpperCase()
+          : (document.getElementById("manual-symbol").value.trim() || activeSymbol || "").toUpperCase();
         if (!symbol) { showToast("Enter a symbol first"); return; }
         const raw = document.getElementById("manual-qty").value.trim();
-        qty = raw ? Number(raw) : manualDefaultQty;
+        qty = from && from.qty ? from.qty : raw ? Number(raw) : manualDefaultQty;
         if (!Number.isFinite(qty) || qty <= 0) { showToast("Quantity must be above 0"); return; }
         lines = [`<b>${action} ${qty} ${esc(symbol)}</b> as a new position on <b>${esc(currentBroker || "the active broker")}</b>.`,
                  action === "SELL" ? "With no holding this opens a <b>short</b> - make sure your account allows it." : "",
                  "Pattern, Kronos and risk checks are skipped. The order uses your configured order type (limit at the last price outside market hours); stop and target are placed when it fills, then trailed as normal."];
       }
+      if (from && from.notes) lines.push(...from.notes);
       manualPending = { action, symbol, quantity: qty };
       document.getElementById("manual-modal-title").textContent =
         action === "CLOSE" ? `Close ${symbol}?` : `${action === "BUY" ? "Buy" : "Sell / short"} ${symbol}?`;
@@ -2818,6 +2834,9 @@
       document.getElementById("manual-modal").showModal();   // focus lands on Cancel
     }
 
+    // The dialog sits in the Positions tab's markup; open it from the page so
+    // other tabs (the Risk Model's trade buttons) can show it too.
+    document.body.appendChild(document.getElementById("manual-modal"));
     function closeManualConfirm() { document.getElementById("manual-modal").close(); }
     document.getElementById("manual-modal").addEventListener("close", () => { manualPending = null; flushToasts(); });
 
@@ -3029,6 +3048,9 @@
       document.getElementById("rm-live-symbol").style.display = mode === "live" ? "" : "none";
       document.getElementById("rm-legend-path").style.display = mode === "live" ? "none" : "";
       document.getElementById("rm-live-wrap").style.display = mode === "live" ? "" : "none";
+      document.getElementById("rm-ind").style.display = mode === "live" ? "" : "none";
+      document.getElementById("rm-trade").style.display = mode === "live" ? "" : "none";
+      if (mode !== "live") { const svg = document.getElementById("rm-svg"); svg.setAttribute("viewBox", "0 0 800 420"); svg.style.height = ""; }
       if (typeof startRmTicks === "function") startRmTicks();
       if (mode === "live") rmLiveStart();
       else {
@@ -3040,6 +3062,7 @@
     }
 
     async function rmLiveStart() {
+      if (!document.getElementById("rm-ind-panel").children.length) rmIndRenderPicker();
       await rmLiveFetchPositions(true);
       const sel = document.getElementById("rm-live-symbol");
       const held = RM.live.positions.filter(p => p.avg_cost != null && p.state !== "missing_at_broker").map(p => p.symbol);
@@ -3086,7 +3109,7 @@
       if (!sym) return;
       RM.live.barsAt = Date.now();
       try {
-        const res = await fetch(`/api/bars?symbol=${encodeURIComponent(sym)}&limit=60&overlays=0`, { cache: "no-store" });
+        const res = await fetch(`/api/bars?symbol=${encodeURIComponent(sym)}&limit=${rmIndWarmup() + RM_VISIBLE}&overlays=0`, { cache: "no-store" });
         const data = await res.json();
         if (sym !== RM.live.symbol) return;
         if (!res.ok || data.error) throw new Error(data.error || res.statusText);
@@ -3149,25 +3172,332 @@
       document.getElementById("rm-card-title").textContent = L.symbol ? `Live market · ${L.symbol}` : "Live market";
     }
 
+    // ---- Indicators on the live risk chart (TradingView-style picker) -----
+    // Computed here from the same candles (live ticks included), so they move
+    // with the chart. Display only: the agent's own indicator filter is set in
+    // Settings and isn't changed by this.
+    const RM_VISIBLE = 60, RM_PANE_H = 112;
+    const RM_IND_DEFS = [
+      { id: "ema1", name: "EMA", kind: "overlay", color: "#38bdf8", params: { length: 9 } },
+      { id: "ema2", name: "EMA", kind: "overlay", color: "#a78bfa", params: { length: 21 } },
+      { id: "sma1", name: "SMA", kind: "overlay", color: "#fbbf24", params: { length: 50 } },
+      { id: "sma2", name: "SMA", kind: "overlay", color: "#f472b6", params: { length: 200 } },
+      { id: "vwap", name: "VWAP", kind: "overlay", color: "#e879f9", params: {} },
+      { id: "bb", name: "Bollinger Bands", kind: "overlay", color: "#94a3b8", params: { length: 20, mult: 2 } },
+      { id: "st", name: "Supertrend", kind: "overlay", color: "#22c55e", params: { length: 10, mult: 3 } },
+      { id: "vol", name: "Volume", kind: "pane", params: {} },
+      { id: "rsi", name: "RSI", kind: "pane", color: "#a78bfa", params: { length: 14 } },
+      { id: "macd", name: "MACD", kind: "pane", params: { fast: 12, slow: 26, signal: 9 } },
+      { id: "stoch", name: "Stochastic", kind: "pane", params: { k: 14, d: 3, smooth: 3 } },
+    ];
+    const RM_IND_LIMIT = { length: [1, 400], mult: [0.1, 10], fast: [1, 200], slow: [2, 400], signal: [1, 100], k: [1, 200], d: [1, 50], smooth: [1, 50] };
+    function rmIndLoad() {
+      let saved = {};
+      try { saved = JSON.parse(localStorage.getItem("rmIndicators") || "{}") || {}; } catch (e) { saved = {}; }
+      RM.ind = { on: {}, params: {} };
+      RM_IND_DEFS.forEach(d => {
+        RM.ind.on[d.id] = saved.on ? !!saved.on[d.id] : false;
+        RM.ind.params[d.id] = { ...d.params, ...((saved.params || {})[d.id] || {}) };
+      });
+    }
+    function rmIndSave() { try { localStorage.setItem("rmIndicators", JSON.stringify(RM.ind)); } catch (e) {} }
+    function rmIndLabel(d) {
+      const p = RM.ind.params[d.id], v = Object.values(p);
+      return v.length ? `${d.name} ${v.join(" ")}` : d.name;
+    }
+    function rmIndWarmup() {
+      if (!RM.ind) rmIndLoad();
+      let need = 0;
+      RM_IND_DEFS.forEach(d => {
+        if (!RM.ind.on[d.id]) return;
+        const p = RM.ind.params[d.id];
+        need = Math.max(need, (p.length || 0) * 2, (p.slow || 0) * 3 + (p.signal || 0), (p.k || 0) + (p.d || 0) + (p.smooth || 0));
+      });
+      return Math.min(400, Math.max(need, 30));
+    }
+    function rmIndRenderPicker() {
+      if (!RM.ind) rmIndLoad();
+      const panel = document.getElementById("rm-ind-panel");
+      const group = (kind, title) => `<div class="rm-ind-group">${title}</div>` + RM_IND_DEFS.filter(d => d.kind === kind).map(d => `
+        <div class="rm-ind-row">
+          <label><input type="checkbox" data-ind="${d.id}" ${RM.ind.on[d.id] ? "checked" : ""}>
+            ${d.color ? `<i style="background:${d.color}"></i>` : ""}${d.name}</label>
+          <span class="rm-ind-params">${Object.keys(d.params).map(k => `<label title="${k}">${k}
+            <input type="number" data-ind="${d.id}" data-param="${k}" value="${RM.ind.params[d.id][k]}" step="${k === "mult" ? 0.1 : 1}" min="${RM_IND_LIMIT[k][0]}" max="${RM_IND_LIMIT[k][1]}"></label>`).join("")}</span>
+        </div>`).join("");
+      panel.innerHTML = group("overlay", "On the price") + group("pane", "Below the chart") +
+        `<div class="rm-ind-foot"><button type="button" class="btn btn-sm" onclick="rmIndClear()">Clear all</button><span class="rm-muted">Display only. Saved in this browser.</span></div>`;
+      panel.querySelectorAll("input").forEach(inp => inp.addEventListener("change", () => {
+        const id = inp.dataset.ind;
+        if (inp.type === "checkbox") RM.ind.on[id] = inp.checked;
+        else {
+          const [lo, hi] = RM_IND_LIMIT[inp.dataset.param];
+          let v = Number(inp.value);
+          if (!Number.isFinite(v)) v = RM_IND_DEFS.find(d => d.id === id).params[inp.dataset.param];
+          v = Math.min(hi, Math.max(lo, inp.dataset.param === "mult" ? v : Math.round(v)));
+          inp.value = v; RM.ind.params[id][inp.dataset.param] = v;
+        }
+        rmIndSave(); rmIndCountSync();
+        const need = rmIndWarmup() + RM_VISIBLE;
+        if (RM.live.bars.length < need && RM.live.symbol) rmLiveFetchBars().then(rmSync); else rmSync();
+      }));
+      rmIndCountSync();
+    }
+    function rmIndCountSync() {
+      const n = RM_IND_DEFS.filter(d => RM.ind.on[d.id]).length;
+      document.getElementById("rm-ind-count").textContent = n ? `(${n})` : "";
+    }
+    function rmIndClear() { RM_IND_DEFS.forEach(d => { RM.ind.on[d.id] = false; }); rmIndSave(); rmIndRenderPicker(); rmSync(); }
+
+    // indicator math - arrays aligned with the candles, null until there's enough history
+    const indSma = (v, n) => v.map((_, i) => {
+      if (i < n - 1) return null;
+      let t = 0; for (let j = i - n + 1; j <= i; j++) { if (v[j] == null) return null; t += v[j]; }
+      return t / n;
+    });
+    function indEma(v, n) {
+      const out = Array(v.length).fill(null), k = 2 / (n + 1);
+      let prev = null, seed = [], started = false;
+      for (let i = 0; i < v.length; i++) {
+        if (v[i] == null) continue;
+        if (!started) { seed.push(v[i]); if (seed.length === n) { prev = seed.reduce((a, b) => a + b, 0) / n; out[i] = prev; started = true; } continue; }
+        prev = v[i] * k + prev * (1 - k); out[i] = prev;
+      }
+      return out;
+    }
+    function indRsi(c, n) {
+      const out = Array(c.length).fill(null);
+      let g = 0, l = 0;
+      for (let i = 1; i < c.length; i++) {
+        const ch = c[i] - c[i - 1], up = Math.max(ch, 0), dn = Math.max(-ch, 0);
+        if (i <= n) { g += up; l += dn; if (i === n) { g /= n; l /= n; out[i] = l === 0 ? 100 : 100 - 100 / (1 + g / l); } continue; }
+        g = (g * (n - 1) + up) / n; l = (l * (n - 1) + dn) / n;
+        out[i] = l === 0 ? 100 : 100 - 100 / (1 + g / l);
+      }
+      return out;
+    }
+    function indAtr(b, n) {
+      const out = Array(b.length).fill(null);
+      let a = null, t = 0;
+      for (let i = 1; i < b.length; i++) {
+        const tr = Math.max(b[i].high - b[i].low, Math.abs(b[i].high - b[i - 1].close), Math.abs(b[i].low - b[i - 1].close));
+        if (i <= n) { t += tr; if (i === n) { a = t / n; out[i] = a; } continue; }
+        a = (a * (n - 1) + tr) / n; out[i] = a;
+      }
+      return out;
+    }
+    function indSupertrend(b, n, mult) {
+      const atr = indAtr(b, n), line = Array(b.length).fill(null), up = Array(b.length).fill(null);
+      let fu = null, fl = null, dirUp = true;
+      for (let i = 0; i < b.length; i++) {
+        if (atr[i] == null) continue;
+        const hl2 = (b[i].high + b[i].low) / 2, bu = hl2 + mult * atr[i], bl = hl2 - mult * atr[i];
+        const pc = i > 0 ? b[i - 1].close : b[i].close;
+        fu = fu == null || bu < fu || pc > fu ? bu : fu;
+        fl = fl == null || bl > fl || pc < fl ? bl : fl;
+        if (dirUp && b[i].close < fl) dirUp = false;
+        else if (!dirUp && b[i].close > fu) dirUp = true;
+        line[i] = dirUp ? fl : fu; up[i] = dirUp;
+      }
+      return { line, up };
+    }
+    function indVwap(b) {
+      let day = null, pv = 0, vol = 0;
+      return b.map(x => {
+        const d = Math.floor(x.time / 86400);              // resets each UTC day
+        if (d !== day) { day = d; pv = 0; vol = 0; }
+        const w = x.volume > 0 ? x.volume : 1;
+        pv += (x.high + x.low + x.close) / 3 * w; vol += w;
+        return pv / vol;
+      });
+    }
+    function indStdev(v, n) {
+      const m = indSma(v, n);
+      return v.map((_, i) => {
+        if (m[i] == null) return null;
+        let t = 0; for (let j = i - n + 1; j <= i; j++) t += (v[j] - m[i]) ** 2;
+        return Math.sqrt(t / n);
+      });
+    }
+
+    function rmIndCompute(all, nVisible) {
+      if (!RM.ind) rmIndLoad();
+      const out = { overlays: [], panes: [], priceVals: [] };
+      if (!all.length) return out;
+      const c = all.map(b => b.close), cut = a => a.slice(-nVisible);
+      for (const d of RM_IND_DEFS) {
+        if (!RM.ind.on[d.id]) continue;
+        const p = RM.ind.params[d.id], label = rmIndLabel(d);
+        if (d.id.startsWith("ema") || d.id.startsWith("sma")) {
+          out.overlays.push({ type: "line", label, color: d.color, v: cut(d.name === "EMA" ? indEma(c, p.length) : indSma(c, p.length)) });
+        } else if (d.id === "vwap") {
+          out.overlays.push({ type: "line", label, color: d.color, v: cut(indVwap(all)) });
+        } else if (d.id === "bb") {
+          const mid = indSma(c, p.length), sd = indStdev(c, p.length);
+          const upper = mid.map((m, i) => m == null ? null : m + p.mult * sd[i]), lower = mid.map((m, i) => m == null ? null : m - p.mult * sd[i]);
+          out.overlays.push({ type: "band", label, color: d.color, mid: cut(mid), upper: cut(upper), lower: cut(lower) });
+        } else if (d.id === "st") {
+          const st = indSupertrend(all, p.length, p.mult);
+          out.overlays.push({ type: "trend", label, v: cut(st.line), up: cut(st.up) });
+        } else if (d.id === "vol") {
+          out.panes.push({ type: "vol", label, v: cut(all.map(b => b.volume || 0)), up: cut(all.map(b => b.close >= b.open)) });
+        } else if (d.id === "rsi") {
+          out.panes.push({ type: "osc", label, color: d.color, lines: [{ v: cut(indRsi(c, p.length)), color: d.color }], lo: 0, hi: 100, guides: [30, 70] });
+        } else if (d.id === "macd") {
+          const f = indEma(c, p.fast), sl = indEma(c, p.slow);
+          const macd = f.map((x, i) => x == null || sl[i] == null ? null : x - sl[i]);
+          const sig = indEma(macd, p.signal), hist = macd.map((x, i) => x == null || sig[i] == null ? null : x - sig[i]);
+          out.panes.push({ type: "macd", label, macd: cut(macd), sig: cut(sig), hist: cut(hist) });
+        } else if (d.id === "stoch") {
+          const raw = all.map((_, i) => {
+            if (i < p.k - 1) return null;
+            const w = all.slice(i - p.k + 1, i + 1), hh = Math.max(...w.map(x => x.high)), ll = Math.min(...w.map(x => x.low));
+            return hh === ll ? 50 : (all[i].close - ll) / (hh - ll) * 100;
+          });
+          const k = indSma(raw, p.smooth), dd = indSma(k, p.d);
+          out.panes.push({ type: "osc", label, lines: [{ v: cut(k), color: "#38bdf8" }, { v: cut(dd), color: "#f59e0b" }], lo: 0, hi: 100, guides: [20, 80] });
+        }
+      }
+      out.overlays.forEach(o => {
+        const arrs = o.type === "band" ? [o.upper, o.lower] : [o.v];
+        arrs.forEach(a => a.forEach(v => { if (v != null) out.priceVals.push(v); }));
+      });
+      return out;
+    }
+
+    function rmPath(vals, X, Y) {                // a polyline broken where values are missing
+      let d = "", pen = false;
+      vals.forEach((v, i) => {
+        if (v == null || !Number.isFinite(v)) { pen = false; return; }
+        d += `${pen ? "L" : "M"}${X(i).toFixed(1)},${Y(v).toFixed(1)} `; pen = true;
+      });
+      return d;
+    }
+
+    function rmIndDrawOverlays(parts, ind, g) {
+      const X = i => g.x0 + g.step * (i + 0.5), legend = [];
+      ind.overlays.forEach(o => {
+        if (o.type === "line") {
+          parts.push(`<path d="${rmPath(o.v, X, g.yp)}" fill="none" stroke="${o.color}" stroke-width="1.4" opacity="0.95"/>`);
+          legend.push([o.label, o.color, o.v[o.v.length - 1]]);
+        } else if (o.type === "band") {
+          const pts = [], back = [];
+          o.upper.forEach((v, i) => { if (v != null) pts.push(`${X(i).toFixed(1)},${g.yp(v).toFixed(1)}`); });
+          o.lower.forEach((v, i) => { if (v != null) back.unshift(`${X(i).toFixed(1)},${g.yp(v).toFixed(1)}`); });
+          if (pts.length > 1) parts.push(`<polygon points="${pts.concat(back).join(" ")}" fill="${o.color}" opacity="0.07"/>`);
+          [o.upper, o.lower].forEach(a => parts.push(`<path d="${rmPath(a, X, g.yp)}" fill="none" stroke="${o.color}" stroke-width="1" opacity="0.8"/>`));
+          parts.push(`<path d="${rmPath(o.mid, X, g.yp)}" fill="none" stroke="${o.color}" stroke-width="1" stroke-dasharray="3 3" opacity="0.7"/>`);
+          legend.push([o.label, o.color, o.mid[o.mid.length - 1]]);
+        } else if (o.type === "trend") {
+          for (let i = 1; i < o.v.length; i++) {
+            if (o.v[i] == null || o.v[i - 1] == null || o.up[i] !== o.up[i - 1]) continue;
+            parts.push(`<line x1="${X(i - 1).toFixed(1)}" x2="${X(i).toFixed(1)}" y1="${g.yp(o.v[i - 1]).toFixed(1)}" y2="${g.yp(o.v[i]).toFixed(1)}" stroke="${o.up[i] ? "#22c55e" : "#ef4444"}" stroke-width="1.8"/>`);
+          }
+          const last = o.up[o.up.length - 1];
+          legend.push([`${o.label} ${last == null ? "" : last ? "▲ up" : "▼ down"}`, last === false ? "#ef4444" : "#22c55e", o.v[o.v.length - 1]]);
+        }
+      });
+      const dp = rmDp(RM.live.price || 1);
+      legend.forEach(([label, color, v], i) => parts.push(
+        `<text x="${g.x0 + 4}" y="${48 + i * 13}" font-size="10" fill="${color}">${esc(label)}${v != null ? `  ${v.toFixed(dp)}` : ""}</text>`));
+    }
+
+    function rmIndDrawPanes(parts, ind, g) {
+      const X = i => g.x0 + g.step * (i + 0.5), cw = Math.max(1.5, g.step * 0.62);
+      ind.panes.forEach((p, k) => {
+        const top = g.top + k * RM_PANE_H + 10, bot = top + RM_PANE_H - 22;
+        parts.push(`<rect x="${g.x0}" y="${top}" width="${600 - g.x0}" height="${bot - top}" fill="rgba(148,163,184,0.03)" stroke="rgba(148,163,184,0.12)"/>`);
+        let lo, hi, lastTxt = "";
+        if (p.type === "vol") { lo = 0; hi = Math.max(1, ...p.v); }
+        else if (p.type === "macd") {
+          const vals = [...p.macd, ...p.sig, ...p.hist].filter(v => v != null);
+          hi = Math.max(...vals.map(Math.abs), 1e-9); lo = -hi;
+        } else { lo = p.lo; hi = p.hi; }
+        const Y = v => bot - (v - lo) / (hi - lo || 1) * (bot - top - 4);
+        if (p.guides) p.guides.forEach(gv => {
+          parts.push(`<line x1="${g.x0}" x2="${600}" y1="${Y(gv)}" y2="${Y(gv)}" stroke="rgba(148,163,184,0.25)" stroke-dasharray="3 4"/>`);
+          parts.push(`<text x="${g.x0 - 8}" y="${Y(gv) + 3}" text-anchor="end" font-size="9.5" fill="#64748b">${gv}</text>`);
+        });
+        if (p.type === "vol") {
+          p.v.forEach((v, i) => parts.push(`<rect x="${(X(i) - cw / 2).toFixed(1)}" y="${Y(v).toFixed(1)}" width="${cw.toFixed(1)}" height="${(bot - Y(v)).toFixed(1)}" fill="${p.up[i] ? "#22c55e" : "#ef4444"}" opacity="0.45"/>`));
+          lastTxt = String(p.v[p.v.length - 1] ?? "");
+        } else if (p.type === "macd") {
+          const y0 = Y(0);
+          parts.push(`<line x1="${g.x0}" x2="600" y1="${y0}" y2="${y0}" stroke="rgba(148,163,184,0.25)"/>`);
+          p.hist.forEach((v, i) => { if (v != null) parts.push(`<rect x="${(X(i) - cw / 2).toFixed(1)}" y="${Math.min(Y(v), y0).toFixed(1)}" width="${cw.toFixed(1)}" height="${Math.abs(Y(v) - y0).toFixed(1)}" fill="${v >= 0 ? "#22c55e" : "#ef4444"}" opacity="0.5"/>`); });
+          parts.push(`<path d="${rmPath(p.macd, X, Y)}" fill="none" stroke="#38bdf8" stroke-width="1.3"/>`);
+          parts.push(`<path d="${rmPath(p.sig, X, Y)}" fill="none" stroke="#f59e0b" stroke-width="1.3"/>`);
+          const m = p.macd[p.macd.length - 1], sg = p.sig[p.sig.length - 1];
+          if (m != null && sg != null) lastTxt = `${m.toPrecision(3)} / ${sg.toPrecision(3)}${m > sg ? " · above signal" : " · below signal"}`;
+        } else {
+          p.lines.forEach(l => parts.push(`<path d="${rmPath(l.v, X, Y)}" fill="none" stroke="${l.color}" stroke-width="1.4"/>`));
+          lastTxt = p.lines.map(l => l.v[l.v.length - 1]).filter(v => v != null).map(v => v.toFixed(1)).join(" / ");
+        }
+        parts.push(`<text x="${g.x0 + 6}" y="${top + 13}" font-size="10.5" fill="#cbd5e1" font-weight="700">${esc(p.label)}</text>`);
+        if (lastTxt) parts.push(`<text x="${g.x0 + 6 + p.label.length * 6.6 + 10}" y="${top + 13}" font-size="10.5" fill="#94a3b8">${esc(lastTxt)}</text>`);
+      });
+    }
+
+    // ---- Trade from the live risk chart: the same manual orders as Positions
+    function rmTradeSync(m) {
+      const L = RM.live, sym = L.symbol, pos = L.pos;
+      document.getElementById("rm-trade-sym").textContent = sym ? rmBase(sym) : "";
+      const qty = document.getElementById("rm-qty");
+      qty.placeholder = m && m.qty ? String(m.qty) : "";
+      if (!RM.qtyTouched && m && m.qty && document.activeElement !== qty) qty.value = "";
+      document.getElementById("rm-qty-note").textContent = m && m.qty ? `blank = ${m.qty} (your sizing at this stop)` : "";
+      ["rm-buy", "rm-sell"].forEach(id => { document.getElementById(id).disabled = !sym; });
+      const close = document.getElementById("rm-close");
+      close.style.display = pos ? "" : "none";
+      if (pos) close.textContent = `Close ${pos.side.toLowerCase()} ${pos.quantity}`;
+    }
+
+    function rmTrade(action) {
+      const L = RM.live, sym = L.symbol;
+      if (!sym) { showToast("Pick a symbol first"); return; }
+      const extra = [];
+      const dirty = rmDirty();
+      if (dirty.length && action !== "CLOSE")
+        extra.push(`<span style="color:var(--accent-amber, #f59e0b)">You have ${dirty.length} unsaved risk change${dirty.length > 1 ? "s" : ""} on this page. The order uses your <b>saved</b> stop and target settings, not the lines you dragged. Save first if you want those.</span>`);
+      if (action === "CLOSE") {
+        if (!L.pos) return;
+        openManualConfirm("CLOSE", null, { pos: L.pos });
+        return;
+      }
+      const raw = document.getElementById("rm-qty").value.trim();
+      const m = rmModel();
+      const qty = raw ? Number(raw) : m.qty;
+      if (!Number.isFinite(qty) || qty <= 0) { showToast("Quantity must be above 0"); return; }
+      const px = L.price || (L.bars.length ? L.bars[L.bars.length - 1].close : null);
+      if (px) extra.push(`Live price ${px.toFixed(rmDp(px))}. Stop and target are placed from the fill price by your saved settings.`);
+      openManualConfirm(action, null, { symbol: sym, qty, notes: extra });
+    }
+
     function rmDrawLive(svg, m) {
-      const L = RM.live, pos = L.pos, bars = L.bars;
+      const L = RM.live, pos = L.pos, all = L.bars, bars = all.slice(-RM_VISIBLE);
       const H = 420, x0 = 64, xNow = 470, x1 = 600, yTop = 34, yBot = H - 26;
+      const ind = rmIndCompute(all, bars.length);
+      const totalH = H + ind.panes.length * RM_PANE_H;
+      svg.setAttribute("viewBox", `0 0 800 ${totalH}`);
+      svg.style.height = `${totalH}px`;
+      rmTradeSync(m);
       const P = m.P, dp = rmDp(P), px = L.price || (bars.length ? bars[bars.length - 1].close : null);
       if (!bars.length) {
-        RM.scale = { vMin: -1, vMax: 1, yTop, yBot, H, d: m.d };
+        RM.scale = { vMin: -1, vMax: 1, yTop, yBot, H: totalH, d: m.d };
         svg.innerHTML = `<text x="400" y="210" text-anchor="middle" font-size="13" fill="#94a3b8">${esc(L.err || `Loading live candles for ${L.symbol || "…"}`)}</text>`;
         return { m };
       }
       // v = price - entry, same scale convention as the example so dragging works
       const vs = [-m.S * 1.15, m.T * 1.08, (m.en ? m.G : 0)].map(u => m.d * u);
       bars.forEach(b => vs.push(b.high - P, b.low - P));
+      ind.priceVals.forEach(v => vs.push(v - P));
       if (px) vs.push(px - P);
       if (pos) [pos.stop, pos.target, pos.trail_active ? pos.high_water : null].forEach(v => { if (v != null) vs.push(Number(v) - P); });
       let vMin = Math.min(...vs), vMax = Math.max(...vs);
       const pad = (vMax - vMin) * 0.06 || P * 0.002;
       vMin -= pad; vMax += pad;
       if (RM.frozen) ({ vMin, vMax } = RM.frozen);
-      RM.scale = { vMin, vMax, yTop, yBot, H, d: m.d };
+      RM.scale = { vMin, vMax, yTop, yBot, H: totalH, d: m.d };
       const yv = v => yBot - (v - vMin) / (vMax - vMin) * (yBot - yTop);
       const y = u => yv(m.d * u);
       const yp = p => yv(p - P);
@@ -3193,6 +3523,9 @@
         parts.push(`<line x1="${cx}" x2="${cx}" y1="${yp(b.high)}" y2="${yp(b.low)}" stroke="${col}" stroke-width="1" opacity="0.85"/>`);
         parts.push(`<rect x="${cx - cw / 2}" y="${Math.min(yo, yc)}" width="${cw}" height="${Math.max(1, Math.abs(yc - yo))}" fill="${col}" opacity="${i === n - 1 ? 1 : 0.8}"/>`);
       });
+      // indicator overlays on the price, then panes below the chart
+      rmIndDrawOverlays(parts, ind, { x0, step, yp, n });
+      rmIndDrawPanes(parts, ind, { x0, x1: xNow, step, n, top: H, bars, legendX: x0 });
       // configured levels: faint over the history, solid in the "from now" zone
       const level = (u, color, label, sub, key, dash) => {
         const yy = y(u);

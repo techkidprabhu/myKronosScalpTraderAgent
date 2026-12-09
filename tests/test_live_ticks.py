@@ -254,3 +254,11 @@ def test_live_terminal_has_the_switch():
     assert 'id="chart-live"' in html and "/api/ticks?symbol=" in html and "candleSeries.update(bar)" in html
     assert 'id="kr-live"' in html and "startHeroTicks" in html          # the Command Center chart too
     assert 'id="rm-live"' in html and "startRmTicks" in html            # and the Risk Model's live chart
+
+
+def test_risk_chart_has_indicators_and_trade_buttons():
+    html = (ROOT / "dashboard" / "templates" / "index.html").read_text()
+    for needle in ('id="rm-ind-panel"', "function rmIndCompute", "function indSupertrend", 'id="rm-buy"',
+                   'id="rm-sell"', 'id="rm-close"', "openManualConfirm(action, null, { symbol: sym, qty, notes: extra })",
+                   'document.body.appendChild(document.getElementById("manual-modal"))'):
+        assert needle in html, needle
