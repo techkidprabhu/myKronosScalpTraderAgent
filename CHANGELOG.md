@@ -16,7 +16,8 @@ that heading to the new version and date, and tag the commit
 ## [Unreleased]
 
 ### Added
-- **Live ticks on the Live Terminal** (the "Live ticks" box next to Refresh;
+- **Live ticks on the Live Terminal and the Command Center chart** (the
+  "Live ticks" box next to Refresh, and on the Kronos chart; one switch,
   off by default, no restart needed). With it on, the last candle and the
   price move with every price change the agent receives, about twice a
   second, instead of waiting for the next 30 s / 1 min candle reload.
