@@ -488,6 +488,8 @@
         <div class="scr-wrap tk-tall"><table class="cc-mini-table scr-table" id="scr-table" data-name="Screener ranking">
           <thead id="scr-head"><tr>
             <th>#</th><th>Symbol</th>
+            <th class="scr-mom" hidden title="Move since today's open, and the same move as a share of the stock's normal daily range (1.0× = a whole normal day already). PDH / PDL = broke yesterday's high / low">Since open</th>
+            <th class="scr-mom" hidden title="The stock's sector, and how much stronger (+) or weaker (−) than the whole list it is moving today, in normal-range units">Sector</th>
             <th class="scr-cpr" hidden title="Today's Central Pivot Range from yesterday's daily candle: the two-day relationship (bias) and where the price is against the band">CPR today</th>
             <th class="scr-base" hidden title="Base-and-breakout stage on DAILY candles">Daily stage</th>
             <th class="scr-base" hidden title="The base's highest close, and how far the last close is from it">Pivot</th>
@@ -4791,7 +4793,7 @@
     const ccSetSign = (el, v) => { el.classList.toggle("cc-pos", v > 0); el.classList.toggle("cc-neg", v < 0); };
 
     const SOURCE_LABELS = { top_gainers: "Top gainers", top_losers: "Top losers", hot_list: "Heat list",
-                            movers_5min: "5-min movers", short_selling: "Short sales", candidate_symbols: "Your list" };
+                            movers_5min: "5-min movers", short_selling: "Short sales", candidate_symbols: "Your list", fno: "F&O stocks" };
 
     let SCR_HEAD_DEFAULT = null;
     const IG_CLASS = { forex: "Forex", indices: "Index", commodities: "Commodity", crypto: "Crypto" };
@@ -4865,6 +4867,27 @@
     }
     const CPR_REL = { higher_value: "Higher value", overlapping_higher: "Overlapping higher", unchanged: "Unchanged",
                       outside_value: "Outside value", inside_value: "Inside value", overlapping_lower: "Overlapping lower", lower_value: "Lower value" };
+    function momCell(c) {
+      if (c.from_open_pct === undefined || c.from_open_pct === null) return '<span class="cc-muted">–</span>';
+      const fo = c.from_open_pct, d = c.displacement;
+      const flags = (c.broke || []).map(f => `<span class="tm-pill" title="${f === "PDH" ? "Above yesterday's high" : "Below yesterday's low"}">${f}</span>`).join(" ");
+      return `<span class="mono ${fo > 0 ? "cc-pos" : fo < 0 ? "cc-neg" : ""}">${fo > 0 ? "+" : fo < 0 ? "−" : ""}${Math.abs(fo).toFixed(2)}%</span> ${flags}
+              <div class="cc-muted mono" style="font-size:11px">${d === null || d === undefined ? "no normal range yet" : `${d > 0 ? "+" : d < 0 ? "−" : ""}${Math.abs(d).toFixed(2)}× normal range`}</div>`;
+    }
+    function sectorCell(c) {
+      if (!c.sector) return '<span class="cc-muted">–</span>';
+      const s = c.sector_strength;
+      return `${esc(c.sector)}<div class="mono ${s > 0 ? "cc-pos" : s < 0 ? "cc-neg" : "cc-muted"}" style="font-size:11px">${s === null || s === undefined ? "–" : (s > 0 ? "+" : s < 0 ? "−" : "") + Math.abs(s).toFixed(2)}</div>`;
+    }
+    function momNote(m) {
+      const top = (m.sectors || []).filter(x => x.n >= 2);
+      const best = top.filter(x => x.strength > 0).slice(0, 3).map(x => `${x.sector} ${x.strength > 0 ? "+" : "−"}${Math.abs(x.strength).toFixed(2)}`).join(", ");
+      const worst = top.filter(x => x.strength < 0).slice(-2).reverse().map(x => `${x.sector} ${x.strength > 0 ? "+" : "−"}${Math.abs(x.strength).toFixed(2)}`).join(", ");
+      return `Since open: move since today's open and the same move in units of the stock's normal daily range (${m.measured} of ${m.of} stocks measured). ` +
+             (best ? `Strongest sectors today: ${best}. ` : "") + (worst ? `Weakest: ${worst}. ` : "") +
+             (m.sector_note ? `Sectors: ${m.sector_note}. ` : "") +
+             "Idea from Market Lab (github.com/heysanjeevv/market-lab). ";
+    }
     function cprCell(c) {
       if (c.cpr_fit === undefined || c.cpr_fit === null) return '<span class="cc-muted">–</span>';
       const mood = c.cpr_bias > 0 ? ["Bullish", "cc-pos"] : c.cpr_bias < 0 ? ["Bearish", "cc-neg"] : ["No bias", "cc-muted"];
@@ -4888,13 +4911,16 @@
         const hasSources = r && r.sources && r.sources.length;
         const baseOn = r && r.base_mode && r.base_mode !== "off";
         const cprOn = r && r.cpr_mode && r.cpr_mode !== "off";
-        if (!r || !r.candidates || !r.candidates.length || (r.mode === "disabled" && !hasSources && !baseOn && !cprOn)) { card.hidden = true; return; }
+        const momOn = !!(r && r.momentum && r.momentum.mode && r.momentum.mode !== "off");
+        document.querySelectorAll("#scr-head .scr-mom").forEach(th => { th.hidden = !momOn; });
+        if (!r || !r.candidates || !r.candidates.length || (r.mode === "disabled" && !hasSources && !baseOn && !cprOn && !momOn)) { card.hidden = true; return; }
         document.querySelectorAll("#scr-head .scr-cpr").forEach(th => { th.hidden = !cprOn; });
         const num = (v, dp = 1, suffix = "") => v === null || v === undefined ? "–" : Number(v).toFixed(dp) + suffix;
         const signed = v => v === null || v === undefined ? "–" : (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(1) + "%";
         const cls = v => v > 0 ? "cc-pos" : v < 0 ? "cc-neg" : "";
         document.getElementById("scr-mode").textContent = r.ranked_by === "cpr_bias"
           ? `· picking ${r.cpr_mode === "only" ? "only" : "first"}: CPR bias ${r.allow_short ? "bullish or bearish" : "bullish (longs only)"}`
+          : r.ranked_by === "momentum" ? `· picking ${r.momentum.mode === "only" ? "only" : "first"}: strongest since the open${r.allow_short ? " (either way)" : " (up moves, longs only)"}`
           : r.ranked_by === "base_stage" ? `· picking ${r.base_mode === "only" ? "only" : "first"}: ${baseKeepText(r)}`
           : r.mode === "rank" ? "· picking by score"
           : r.mode === "log" ? "· log only, still picking by ATR %" : "· picking by ATR %";
@@ -4904,6 +4930,7 @@
           <tr class="${c.picked ? "scr-picked" : ""}">
             <td class="cc-muted">${i + 1}</td>
             <td class="mono">${esc(c.symbol)}</td>
+            ${momOn ? `<td>${momCell(c)}</td><td>${sectorCell(c)}</td>` : ""}
             ${cprOn ? `<td>${cprCell(c)}</td>` : ""}
             ${baseOn ? `<td>${baseStageCell(c)}</td><td class="mono">${basePivotCell(c)}</td><td class="mono">${c.rs_rating == null ? "–" : c.rs_rating}</td>` : ""}
             <td class="scr-sc"><div class="scr-score"><span class="mono">${num(c.score, 0)}</span><span class="scr-bar"><i style="width:${Math.max(0, Math.min(100, c.score || 0))}%"></i></span></div></td>
@@ -4918,9 +4945,10 @@
         document.querySelectorAll("#scr-card .scr-base").forEach(th => { th.hidden = !baseOn; });
         document.querySelector("#scr-card .scr-table").classList.toggle("scr-noscore", r.mode === "disabled");
         document.getElementById("scr-note").textContent =
-          (hasSources ? `Started from moomoo lists: ${r.sources.map(s => SOURCE_LABELS[s] || s).join(", ")}. ` : "") +
+          (hasSources ? `Started from ${r.sources.includes("fno") ? "" : "moomoo "}lists: ${r.sources.map(s => SOURCE_LABELS[s] || s).join(", ")}. ` : "") +
           (r.benchmark ? `Relative strength is over ${r.rs_lookback} bars vs ${r.benchmark}` +
             (r.benchmark_return_pct === null || r.benchmark_return_pct === undefined ? " (benchmark unavailable, plain return shown)" : ` (${signed(r.benchmark_return_pct)})`) + ". " : "") +
+          (momOn ? momNote(r.momentum) : "") +
           (baseOn ? "The daily stage is from daily candles: a base is a sideways pause after a rise, the pivot its highest close, a close above it a breakout. Entries are still found on the scalping candles. RS is against the other screened symbols. " : "") +
           "The ranking only chooses which symbols are scanned. Patterns, indicators, Kronos and the risk rules decide trades as before.";
         card.hidden = false;

@@ -122,8 +122,9 @@ SECTIONS = [
     {"id": "screener", "title": "Universe & screener", "fields": [
         ("screener.enabled", "Dynamic screener", "bool", {"help": "Off = the static symbols: list in config.yaml"}),
         ("screener.candidate_symbols", "Candidate symbols", "list", {"help": "e.g. US.AAPL, SG.D05 - IG uses epics"}),
-        ("screener.sources", "Start from moomoo Market Movers lists", "list", {"lowercase": True, "nullable": True,
-            "help": "moomoo US/HK only: top_gainers, top_losers, hot_list, movers_5min, short_selling. "
+        ("screener.sources", "Start from market lists", "list", {"lowercase": True, "nullable": True,
+            "help": "moomoo US/HK: top_gainers, top_losers, hot_list, movers_5min, short_selling. "
+                    "Angel One / Zerodha: fno (every NSE stock with futures, about 200, from the broker's instrument list). "
                     "Merged with the candidate symbols above; empty = off"}),
         ("screener.per_source", "Symbols taken from each list", "int", {"min": 1, "max": 200}),
         ("screener.min_price", "Min price", "float", {"min": 0, "unit": "money"}),
@@ -169,6 +170,18 @@ SECTIONS = [
         ("screener.score.weight_squeeze", "Weight: squeeze", "float", {"min": 0, "max": 100}),
         ("screener.score.min_relative_strength", "Min relative strength % (rank mode)", "float",
             {"min": -100, "max": 100, "nullable": True, "help": "Drop symbols lagging the benchmark by more than this"}),
+        ("screener.momentum.mode", "Intraday strength: move since open vs normal range", "select", {"options": ["off", "log", "rank", "only"],
+         "help": "From one bulk quote per stock: how far it has moved since today's open, as a share of its normal daily range, "
+                 "plus its sector's strength against the whole list. log = show it; rank = strongest toward a direction this broker "
+                 "trades first, and only the top N are fetched candle by candle; only = also drop the weak ones. Needs quotes with "
+                 "the day's open (Angel One, Zerodha)"}),
+        ("screener.momentum.min_displacement", "only: at least this share of a normal day's range", "float", {"min": 0, "max": 5,
+         "help": "0.25 = it has moved a quarter of its normal daily range since the open, the way we'd trade"}),
+        ("screener.momentum.use_sectors", "Add sector strength (NSE)", "bool", {
+         "help": "Groups stocks by sector (Market Lab's sector map; industries from NSE's Nifty 500 list, downloaded weekly) "
+                 "and favours sectors stronger than the list's average"}),
+        ("screener.momentum.check_top", "Fetch candles for the top (stocks)", "int", {"min": 5, "max": 400}),
+        ("screener.momentum.range_days", "Normal daily range over (days)", "int", {"min": 5, "max": 60}),
         ("screener.base.mode", "Daily base-and-breakout pre-filter", "select", {"options": ["off", "log", "rank", "only"], "help": "Stages from DAILY candles decide which symbols are watched; entries still come from the scalping candles. log = show only; rank = fresh breakouts and bases near their pivot first; only = keep just those"}),
         ("screener.base.keep", "Wanted stages (rank / only)", "list", {"lowercase": True, "help": "fresh_breakout, forming_near, climbing, forming"}),
         ("screener.base.min_rs", "Min RS rating (1-99, 0 = none; stocks only)", "int", {"min": 0, "max": 99}),

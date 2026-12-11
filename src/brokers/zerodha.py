@@ -200,10 +200,32 @@ class ZerodhaClient(BrokerClient):
         keys = [self._normalize_symbol(s) for s in symbols]
         for i in range(0, len(keys), 500):           # Kite quote() takes up to 500
             for key, q in (self.kite.quote(keys[i:i + 500]) or {}).items():
+                ohlc = q.get("ohlc") or {}
                 rows.append({"code": key.replace(":", "."), "last_price": _num(q.get("last_price")),
                              "volume": _num(q.get("volume")),
-                             "prev_close_price": _num((q.get("ohlc") or {}).get("close"))})
-        return pd.DataFrame(rows, columns=["code", "last_price", "volume", "prev_close_price"])
+                             "prev_close_price": _num(ohlc.get("close")), "open_price": _num(ohlc.get("open")),
+                             "high_price": _num(ohlc.get("high")), "low_price": _num(ohlc.get("low"))})
+        return pd.DataFrame(rows, columns=["code", "last_price", "volume", "prev_close_price",
+                                           "open_price", "high_price", "low_price"])
+
+    INDEX_UNDERLYINGS = {"NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "NIFTYNXT50", "SENSEX", "BANKEX"}
+    MARKET_LISTS = ("fno",)
+
+    @staticmethod
+    def _real_stock(name: str) -> bool:
+        """NSE lists dummy test instruments (011NSETEST, ...) among the futures."""
+        return bool(name) and "NSETEST" not in name
+
+    def get_market_list(self, source: str, count: int = 0) -> list[str]:
+        """fno: every stock with futures on NSE (about 200, the most liquid),
+        from Kite's instrument dump. `count` is ignored - the list isn't ranked."""
+        if source != "fno":
+            raise ValueError(f"unknown market list {source!r} (Zerodha has: fno)")
+        names = {str(i.get("name") or "").upper() for i in self.kite.instruments("NFO")
+                 if i.get("segment") == "NFO-FUT"}
+        equities = {i["tradingsymbol"] for i in self.kite.instruments("NSE")
+                    if i.get("instrument_type") == "EQ" and i.get("segment") == "NSE"}
+        return [f"NSE.{n}" for n in sorted(names - self.INDEX_UNDERLYINGS) if n in equities and self._real_stock(n)]
 
     def list_market_symbols(self) -> list[str]:
         return [f"{self.market}.{i['tradingsymbol']}" for i in self.kite.instruments(self.market)
