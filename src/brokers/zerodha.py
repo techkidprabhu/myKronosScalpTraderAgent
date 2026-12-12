@@ -215,11 +215,39 @@ class ZerodhaClient(BrokerClient):
                    "MIDCPNIFTY": "NIFTY MID SELECT", "NIFTYNXT50": "NIFTY NEXT 50"}
 
     # ---- option chain (ANALYSIS ONLY - src/options_view.py; never traded) ----
-    def _nfo_options(self, name: str) -> list[dict]:
+    def _nfo_rows(self) -> list[dict]:
         today = datetime.now().date()
         if getattr(self, "_nfo_day", None) != today:
             self._nfo, self._nfo_day = list(self.kite.instruments("NFO")), today
-        return [i for i in self._nfo if str(i.get("name")).upper() == name and i.get("instrument_type") in ("CE", "PE")]
+        return self._nfo
+
+    def get_futures_quotes(self, symbols: list[str]) -> dict[str, dict]:
+        """Near-month stock futures for the given symbols (ANALYSIS ONLY):
+        {symbol as given: {ltp, close, oi, expiry}}. One quote call per 500."""
+        want = {str(s).upper().split(".")[-1].split(":")[-1]: s for s in symbols}
+        today = datetime.now().date()
+        best: dict[str, tuple] = {}
+        for i in self._nfo_rows():
+            name = str(i.get("name")).upper()
+            if i.get("instrument_type") != "FUT" or name not in want:
+                continue
+            exp = i["expiry"].date() if isinstance(i["expiry"], datetime) else i["expiry"]
+            if exp and exp >= today and (name not in best or exp < best[name][0]):
+                best[name] = (exp, f"NFO:{i['tradingsymbol']}")
+        keys = [k for _, k in best.values()]
+        quotes: dict = {}
+        for j in range(0, len(keys), 500):
+            quotes.update(self.kite.quote(keys[j:j + 500]) or {})
+        out = {}
+        for name, (exp, key) in best.items():
+            q = quotes.get(key)
+            if q:
+                out[want[name]] = {"ltp": _num(q.get("last_price")), "close": _num((q.get("ohlc") or {}).get("close")),
+                                   "oi": _num(q.get("oi")), "expiry": exp}
+        return out
+
+    def _nfo_options(self, name: str) -> list[dict]:
+        return [i for i in self._nfo_rows() if str(i.get("name")).upper() == name and i.get("instrument_type") in ("CE", "PE")]
 
     def option_expiries(self, underlying: str) -> list:
         name = str(underlying).upper().split(".")[-1].split(":")[-1]

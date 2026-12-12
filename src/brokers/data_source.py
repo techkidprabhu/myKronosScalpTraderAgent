@@ -83,6 +83,9 @@ class DataRoutedBroker:
     def get_option_chain(self, underlying, expiry=None, span=15):
         return self._data.get_option_chain(underlying, expiry, span)
 
+    def get_futures_quotes(self, symbols):
+        return self._data.get_futures_quotes(symbols)
+
     def option_expiries(self, underlying):
         return self._data.option_expiries(underlying)
 

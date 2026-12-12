@@ -33,6 +33,7 @@ import pandas as pd
 
 from src import market_calendar as cal
 from src import cpr
+from src import nse_mood
 from src import base_breakout
 from src import sentiment
 from src.audit_log import AuditLog
@@ -484,6 +485,25 @@ class SymbolWorker:
             if not ok:
                 logger.info("%s: would be blocked (cpr.direction_filter: log): %s", self.symbol, why)
                 self.audit_log.log_snapshot(self.symbol, float(last_close), "cpr_filter",
+                                            {"mode": "log", "would_block": True, "reason": why})
+
+        # NSE index mood filter (options_view.direction_filter; off by default):
+        # no longs while the index option chain reads Bearish, no shorts while
+        # it reads Bullish. Analysis only - fails open when it can't be read.
+        mood_cfg = nse_mood.settings(self.global_cfg)
+        if mood_cfg["direction_filter"] != "off" and callable(getattr(self.broker, "get_option_chain", None)):
+            read = nse_mood.index_read(self.broker, mood_cfg["filter_underlying"])
+            ok, why = nse_mood.direction_check(read, signal.direction, mood_cfg["filter_mood"])
+            if not ok and mood_cfg["direction_filter"] == "on":
+                self.audit_log.log_decision(
+                    self.symbol, signal.name, signal.direction, signal.strength,
+                    confirmed, confidence, False, why, "rejected", details=kx or None,
+                )
+                self.reporter.report_rejected(self.symbol, signal.name, why)
+                return
+            if not ok:
+                logger.info("%s: would be blocked (options_view.direction_filter: log): %s", self.symbol, why)
+                self.audit_log.log_snapshot(self.symbol, float(last_close), "mood_filter",
                                             {"mode": "log", "would_block": True, "reason": why})
 
         allowed, risk_reason = self._risk_check(signal.direction)

@@ -292,12 +292,24 @@ SECTIONS = [
         ("options_view.enabled", "Show the options read on the Command Center", "bool", {
          "help": "Reads the NSE option chain (open interest and prices per strike) through the broker below: put/call ratio, "
                  "OI walls (support / resistance), expected move, implied volatility, OI buildup and a bull/bear read with "
-                 "its reasons. Analysis only - no option orders, and the agent's trades don't use it"}),
+                 "its reasons. Analysis only - no option orders. The agent's trades only use it if you switch on the filter below"}),
         ("options_view.broker", "Read it through", "select", {"options": ["angel", "zerodha"],
          "help": "Needs that broker's login in .env (the broker itself can stay switched off for trading)"}),
         ("options_view.underlyings", "Underlyings in the picker", "list", {
          "help": "Indices (NIFTY, BANKNIFTY, FINNIFTY, MIDCPNIFTY) or F&O stocks (RELIANCE, HDFCBANK, ...)"}),
         ("options_view.span", "Strikes each side of the price", "int", {"min": 5, "max": 40}),
+        ("options_view.direction_filter", "Block trades against the index option mood", "select", {
+         "options": ["off", "log", "on"],
+         "help": "Angel One / Zerodha brokers only. on: no BUY while the index chain reads Bearish or worse, no SELL "
+                 "while it reads Bullish or better. log: only record what it would block. Read every 5 minutes; "
+                 "if it can't be read, trades go through"}),
+        ("options_view.filter_underlying", "Index for the mood filter", "select", {
+         "options": ["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY"]}),
+        ("options_view.filter_mood", "Mood that counts as against (0.05-1)", "float", {
+         "min": 0.05, "max": 1, "step": 0.05, "help": "0.25 = Bullish / Bearish, 0.6 = Strong bull / Strong bear"}),
+        ("options_view.futures_oi", "Futures OI buildup column in the screener", "bool", {
+         "help": "Near-month stock futures: price change + OI change against the last session = long buildup, "
+                 "short buildup, short covering or long unwinding. Shown only; the first session has OI but no change"}),
     ]},
     {"id": "cpr", "title": "CPR levels, scorecard & screening", "fields": [
         ("cpr.enabled", "Collect daily candles for CPR", "bool", {

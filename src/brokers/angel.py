@@ -282,6 +282,35 @@ class AngelClient(BrokerClient):
         return {"underlying": name, "spot": spot, "prev_close": _num(uq.get("close")), "expiry": exp,
                 "expiries": expiries, "chain": chain, "daily_symbol": ("NSE", utoken, ulabel)}
 
+    def get_futures_quotes(self, symbols: list[str]) -> dict[str, dict]:
+        """Near-month stock futures for the given symbols (ANALYSIS ONLY):
+        {symbol as given: {ltp, close, oi, expiry}}. Symbols without futures
+        are left out. One quote call per 50 contracts."""
+        self._load_scrip()
+        want = {str(s).upper().split(".")[-1].split(":")[-1].removesuffix("-EQ"): s for s in symbols}
+        today = datetime.now().date()
+        best: dict[str, tuple] = {}
+        for r in self._scrip.values():
+            if r.get("exch_seg") != "NFO" or r.get("instrumenttype") != "FUTSTK":
+                continue
+            name = str(r.get("name")).upper()
+            if name not in want:
+                continue
+            try:
+                exp = datetime.strptime(str(r.get("expiry")), "%d%b%Y").date()
+            except ValueError:
+                continue
+            if exp >= today and (name not in best or exp < best[name][0]):
+                best[name] = (exp, str(r["token"]))
+        quotes = self._full_quotes("NFO", [tok for _, tok in best.values()]) if best else {}
+        out = {}
+        for name, (exp, tok) in best.items():
+            q = quotes.get(tok)
+            if q:
+                out[want[name]] = {"ltp": _num(q.get("ltp")), "close": _num(q.get("close")),
+                                   "oi": _num(q.get("opnInterest")), "expiry": exp}
+        return out
+
     def get_underlying_daily(self, underlying: str, n: int = 80) -> pd.DataFrame:
         """Daily candles of the stock or index (indices by their index token)."""
         name = str(underlying).upper().split(".")[-1].split(":")[-1].removesuffix("-EQ")
