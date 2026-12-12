@@ -288,6 +288,17 @@ SECTIONS = [
          {"min": 1, "max": 240, "nullable": True, "help": "Scalps: close every agent trade this long before the close. Empty = hold overnight (not for scalping)"}),
         ("risk.blocked_symbols", "Never trade these symbols", "list", {"nullable": True}),
     ]},
+    {"id": "options_view", "title": "Options read (NSE option chain, analysis only)", "fields": [
+        ("options_view.enabled", "Show the options read on the Command Center", "bool", {
+         "help": "Reads the NSE option chain (open interest and prices per strike) through the broker below: put/call ratio, "
+                 "OI walls (support / resistance), expected move, implied volatility, OI buildup and a bull/bear read with "
+                 "its reasons. Analysis only - no option orders, and the agent's trades don't use it"}),
+        ("options_view.broker", "Read it through", "select", {"options": ["angel", "zerodha"],
+         "help": "Needs that broker's login in .env (the broker itself can stay switched off for trading)"}),
+        ("options_view.underlyings", "Underlyings in the picker", "list", {
+         "help": "Indices (NIFTY, BANKNIFTY, FINNIFTY, MIDCPNIFTY) or F&O stocks (RELIANCE, HDFCBANK, ...)"}),
+        ("options_view.span", "Strikes each side of the price", "int", {"min": 5, "max": 40}),
+    ]},
     {"id": "cpr", "title": "CPR levels, scorecard & screening", "fields": [
         ("cpr.enabled", "Collect daily candles for CPR", "bool", {
          "help": "Once a day per watched symbol. Shows the Central Pivot Range and a scorecard of how past "

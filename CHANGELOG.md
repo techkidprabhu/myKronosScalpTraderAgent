@@ -16,6 +16,20 @@ that heading to the new version and date, and tag the commit
 ## [Unreleased]
 
 ### Added
+- **Options read card** (Command Center; `options_view.enabled`, off by
+  default; Angel One or Zerodha as the data broker). Analysis only - it
+  never places an option order. For NIFTY / BANKNIFTY or any F&O stock it
+  reads the option chain around the spot and shows: put/call OI ratio, the
+  put and call OI walls (support / resistance), ATM implied vol, the
+  expected move to expiry from the ATM straddle (and per day), the
+  20/50-day EMA trend and RSI, and a mood gauge from Strong bear to Strong
+  bull with the reasons behind it. OI is saved once a session
+  (data/options_oi.db, 10 days kept), so from the second session it also
+  shows each strike's OI change and buildup (long/short buildup, short
+  covering, long unwinding), coloured by what it means for the stock.
+  Event warning on expiry day or when the weekly IV is well above the
+  monthly. `GET /api/options_view`. The idea comes from Options Strategy
+  Radar; the code is our own (that repo has no licence).
 - **NSE screening from Market Lab's ideas** (Angel One / Zerodha; all off
   by default; see THIRD_PARTY_NOTICES.md):
   - `screener.sources: [fno]` - every NSE stock with futures (218 today),

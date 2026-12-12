@@ -79,6 +79,16 @@ class DataRoutedBroker:
     def live_status(self):
         return self._data.live_status()
 
+    # option chain and index candles come from the data broker too (analysis only)
+    def get_option_chain(self, underlying, expiry=None, span=15):
+        return self._data.get_option_chain(underlying, expiry, span)
+
+    def option_expiries(self, underlying):
+        return self._data.option_expiries(underlying)
+
+    def get_underlying_daily(self, underlying, n=80):
+        return self._data.get_underlying_daily(underlying, n)
+
     def list_market_symbols(self):
         # Prefer the trading broker's list: every symbol on it can be ordered.
         try:

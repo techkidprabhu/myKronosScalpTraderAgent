@@ -9,7 +9,7 @@ import subprocess
 import sys
 import threading
 import time
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 import numpy as np
@@ -1545,6 +1545,115 @@ def api_focus_mode():
     return jsonify({**sw, "rule": focus.settings(cfg), "timeframe": cfg.get("timeframe"),
                     "screener_on": bool((cfg.get("screener") or {}).get("enabled")),
                     "state": _kv(focus.STATE_KEY) or {}})
+
+
+# ---- Options view: what NSE's option chain says (ANALYSIS ONLY) --------------
+OPTIONS_OI_DB = None               # None = data/options_oi.db (tests point it elsewhere)
+OPTIONS_CACHE_SECONDS = 60
+_options_cache: dict = {}          # (broker, underlying, expiry) -> (ts, result)
+_options_store = None
+
+
+def _options_cfg(cfg: dict) -> dict:
+    raw = cfg.get("options_view") or {}
+    unders = [str(u).upper() for u in (raw.get("underlyings") or ["NIFTY", "BANKNIFTY"])]
+    return {"enabled": bool(raw.get("enabled", False)), "broker": str(raw.get("broker") or "angel").lower(),
+            "underlyings": unders, "span": max(5, min(40, int(raw.get("span") or 15)))}
+
+
+def _ist_today():
+    from zoneinfo import ZoneInfo
+    return datetime.now(ZoneInfo("Asia/Kolkata")).date()
+
+
+def _monthly_expiry(expiries, near):
+    """The last expiry of the first month at least 6 days away, if it isn't `near`."""
+    by_month = {}
+    for d in expiries:
+        by_month[(d.year, d.month)] = max(by_month.get((d.year, d.month), d), d)
+    for d in sorted(by_month.values()):
+        if (d - _ist_today()).days >= 6:
+            return d if d != near else None
+    return None
+
+
+def build_options_view(client, underlying: str, expiry=None, span: int = 15) -> dict:
+    from src import options_view as ov
+    global _options_store
+    raw = client.get_option_chain(underlying, expiry, span)
+    if _options_store is None:
+        _options_store = ov.OISnapshots(OPTIONS_OI_DB or (Path(__file__).resolve().parent.parent / "data" / "options_oi.db"))
+    day = _ist_today().isoformat()
+    ov.attach_previous_oi(_options_store, day, raw["underlying"], raw["expiry"], raw["chain"])
+    notes = []
+    closes = None
+    try:
+        daily = client.get_underlying_daily(raw["underlying"], 80)
+        if daily is not None and len(daily):
+            daily = daily[daily.index.normalize() < pd.Timestamp(_ist_today())] if hasattr(daily.index, "normalize") else daily
+            closes = [float(c) for c in daily["close"]]
+    except Exception as exc:  # noqa: BLE001
+        notes.append(f"daily trend unavailable ({str(exc)[:80]})")
+    term = None
+    mo = _monthly_expiry(raw.get("expiries") or [], raw["expiry"])
+    if mo:
+        try:
+            t = client.get_option_chain(raw["underlying"], mo, 1)
+            atm = min(t["chain"], key=lambda r: abs(r["strike"] - t["spot"]))
+            yrs = max((mo - _ist_today()).days, 0.5) / 365
+            ivs = [ov.implied_vol(ov.mid_price(atm.get(k)), t["spot"], atm["strike"], yrs, k.upper())
+                   for k in ("ce", "pe") if atm.get(k)]
+            ivs = [v for v in ivs if v]
+            term = round(sum(ivs) / len(ivs) * 100, 2) if ivs else None
+        except Exception as exc:  # noqa: BLE001
+            notes.append(f"monthly IV unavailable ({str(exc)[:60]})")
+    out = ov.analyse(raw["chain"], raw["spot"], raw["expiry"], _ist_today(), underlying=raw["underlying"],
+                     closes=closes, prev_close=raw.get("prev_close"), term_atm_iv=term)
+    if not out["oi_change_ready"]:
+        notes.append("OI change and buildup labels start from the next session (today's OI is kept to compare with)")
+    out.update(expiries=[d.isoformat() for d in (raw.get("expiries") or [])[:10]], notes=notes, at=time.time())
+    try:
+        _options_store.prune()
+    except Exception:  # noqa: BLE001
+        pass
+    return out
+
+
+@app.route("/api/options_view", methods=["GET"])
+def api_options_view():
+    """NSE option-chain read for one underlying - PCR, OI walls, expected
+    move, IV, buildup and a mood score with reasons. Analysis only: no option
+    order is ever placed. options_view.enabled must be on."""
+    cfg = _options_cfg(load_config())
+    if not cfg["enabled"]:
+        return jsonify({"enabled": False, "underlyings": cfg["underlyings"]})
+    und = (request.args.get("underlying") or cfg["underlyings"][0]).strip().upper()
+    if not re.fullmatch(r"[A-Z0-9&\-]{1,20}", und):
+        return jsonify({"error": "underlying must be an NSE symbol such as NIFTY or RELIANCE"}), 400
+    exp = None
+    if request.args.get("expiry"):
+        try:
+            exp = date.fromisoformat(request.args["expiry"])
+        except ValueError:
+            return jsonify({"error": "expiry must be YYYY-MM-DD"}), 400
+    key = (cfg["broker"], und, exp)
+    hit = _options_cache.get(key)
+    if hit and time.time() - hit[0] < OPTIONS_CACHE_SECONDS and request.args.get("fresh") != "1":
+        return jsonify({**hit[1], "enabled": True, "underlyings": cfg["underlyings"], "broker": cfg["broker"]})
+    client = get_broker(cfg["broker"])
+    if client is None or not hasattr(client, "get_option_chain"):
+        st = _client_state(cfg["broker"]) if client is None else {}
+        return jsonify({"enabled": True, "underlyings": cfg["underlyings"], "broker": cfg["broker"],
+                        "error": f"{cfg['broker']} isn't connected" + (f": {st.get('error')}" if st.get("error") else "")
+                        if client is None else f"{cfg['broker']} has no option chain"}), 503
+    try:
+        out = build_options_view(client, und, exp, cfg["span"])
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Options view for %s failed: %s", und, exc)
+        return jsonify({"enabled": True, "underlyings": cfg["underlyings"], "broker": cfg["broker"],
+                        "error": str(exc)[:200]}), 502
+    _options_cache[key] = (time.time(), out)
+    return jsonify({**out, "enabled": True, "underlyings": cfg["underlyings"], "broker": cfg["broker"]})
 
 
 # ---- Pattern filter: trade only the patterns you pick ----------------------------
