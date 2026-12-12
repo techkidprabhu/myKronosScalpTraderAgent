@@ -207,6 +207,95 @@ class AngelClient(BrokerClient):
         except Exception as exc:  # noqa: BLE001
             return False, str(exc)[:200]
 
+    # ---- option chain (ANALYSIS ONLY - src/options_view.py; never traded) ----
+    def _index_row(self, name: str) -> dict | None:
+        self._load_scrip()
+        for r in self._scrip.values():
+            if r.get("instrumenttype") == "AMXIDX" and r.get("exch_seg") == "NSE" and str(r.get("name")).upper() == name:
+                return r
+        return None
+
+    def _underlying(self, name: str) -> tuple[str, str, str]:
+        """(exchange, token, label) of the stock or index the options are on."""
+        row = self._index_row(name) if name in self.INDEX_UNDERLYINGS else None
+        if row:
+            return "NSE", str(row["token"]), row["symbol"]
+        ex, ts, token, _ = self._ids(f"NSE.{name}")
+        return ex, token, ts
+
+    def _full_quotes(self, exchange: str, tokens: list[str]) -> dict[str, dict]:
+        out = {}
+        for i in range(0, len(tokens), 50):                      # FULL mode: 50 tokens per call
+            got = _data(self.api.getMarketData("FULL", {exchange: tokens[i:i + 50]})) or {}
+            for q in got.get("fetched") or []:
+                out[str(q.get("symbolToken"))] = q
+            if i + 50 < len(tokens):
+                time.sleep(0.35)
+        return out
+
+    @staticmethod
+    def _side(q: dict | None) -> dict:
+        q = q or {}
+        depth = q.get("depth") or {}
+        bid = _num(((depth.get("buy") or [{}])[0] or {}).get("price"))
+        ask = _num(((depth.get("sell") or [{}])[0] or {}).get("price"))
+        return {"ltp": _num(q.get("ltp")), "close": _num(q.get("close")), "oi": _num(q.get("opnInterest")),
+                "bid": bid, "ask": ask, "volume": _num(q.get("tradeVolume"))}
+
+    def option_expiries(self, underlying: str) -> list:
+        name = str(underlying).upper().split(".")[-1].split(":")[-1].removesuffix("-EQ")
+        self._load_scrip()
+        days = {r.get("expiry") for r in self._scrip.values() if r.get("exch_seg") == "NFO"
+                and str(r.get("name")).upper() == name and r.get("instrumenttype") in ("OPTIDX", "OPTSTK")}
+        out = sorted(datetime.strptime(d, "%d%b%Y").date() for d in days if d)
+        return [d for d in out if d >= datetime.now().date()]
+
+    def get_option_chain(self, underlying: str, expiry=None, span: int = 15) -> dict:
+        """The `span` strikes either side of the spot for one expiry (nearest
+        if none given), with OI, last price, previous close and best bid/ask
+        per call and put. Two or three quote calls."""
+        name = str(underlying).upper().split(".")[-1].split(":")[-1].removesuffix("-EQ")
+        expiries = self.option_expiries(name)
+        if not expiries:
+            raise BrokerError(f"No NSE options for {name}")
+        exp = expiry if expiry in expiries else expiries[0]
+        uex, utoken, ulabel = self._underlying(name)
+        uq = self._full_quotes(uex, [utoken]).get(utoken) or {}
+        spot = _num(uq.get("ltp"))
+        if not spot:
+            raise BrokerError(f"No Angel price for {name}")
+        tag = exp.strftime("%d%b%Y").upper()
+        contracts: dict[float, dict[str, str]] = {}
+        for r in self._scrip.values():
+            if (r.get("exch_seg") == "NFO" and str(r.get("name")).upper() == name and r.get("expiry") == tag
+                    and r.get("instrumenttype") in ("OPTIDX", "OPTSTK")):
+                kind = str(r["symbol"])[-2:]
+                if kind in ("CE", "PE"):
+                    contracts.setdefault(_num(r["strike"]) / 100, {})[kind] = str(r["token"])   # strike is x100
+        strikes = sorted(contracts)
+        i = min(range(len(strikes)), key=lambda j: abs(strikes[j] - spot))
+        near = strikes[max(0, i - span): i + span + 1]
+        tokens = [t for k in near for t in contracts[k].values()]
+        quotes = self._full_quotes("NFO", tokens)
+        chain = [{"strike": k, **{kind.lower(): self._side(quotes.get(tok)) for kind, tok in contracts[k].items()}}
+                 for k in near]
+        return {"underlying": name, "spot": spot, "prev_close": _num(uq.get("close")), "expiry": exp,
+                "expiries": expiries, "chain": chain, "daily_symbol": ("NSE", utoken, ulabel)}
+
+    def get_underlying_daily(self, underlying: str, n: int = 80) -> pd.DataFrame:
+        """Daily candles of the stock or index (indices by their index token)."""
+        name = str(underlying).upper().split(".")[-1].split(":")[-1].removesuffix("-EQ")
+        if name not in self.INDEX_UNDERLYINGS:
+            return self.get_historical_bars(f"NSE.{name}", "DAY", n)
+        ex, token, label = self._underlying(name)
+        end = datetime.now()
+        start = end - history_window("DAY", n)
+        rows = fetch_chunked(lambda a, b: self._candles({
+            "exchange": ex, "symboltoken": token, "interval": INTERVAL["DAY"],
+            "fromdate": a.strftime("%Y-%m-%d %H:%M"), "todate": b.strftime("%Y-%m-%d %H:%M")}),
+            start, end, MAX_DAYS[INTERVAL["DAY"]], pause=0)
+        return to_frame([tuple(r[:6]) for r in rows], "DAY", n, f"NSE.{name}")
+
     # ---- live ticks (display only: the Live Terminal) -------------------
     def start_live_ticks(self, symbols: list[str]) -> str | None:
         """Stream these symbols over Angel's WebSocket for the Live

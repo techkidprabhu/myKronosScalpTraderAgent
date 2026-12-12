@@ -427,6 +427,17 @@ scalp:
   # ...plus this % beyond the entry, so a break-even exit still covers costs.
   breakeven_offset_pct: 0.02
 
+# Options read (NSE): what the option chain says about where an index or F&O
+# stock is heading - put/call ratio, OI walls, expected move, IV, OI buildup
+# and a bull/bear read with reasons, on the Command Center. ANALYSIS ONLY: no
+# option orders, and trading doesn't use it. Reads through Angel One or
+# Zerodha (their login in .env; the broker can stay off for trading).
+options_view:
+  enabled: false
+  broker: angel           # angel | zerodha
+  underlyings: [NIFTY, BANKNIFTY]
+  span: 15                # strikes each side of the price
+
 # CPR (Central Pivot Range): levels, a scorecard and - if you switch them on - screening and a direction filter.
 # Once a day per watched symbol the agent stores its daily candles; the
 # dashboard shows today's pivot, TC/BC, width (narrow / normal / wide against

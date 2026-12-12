@@ -341,6 +341,44 @@
         <p class="cc-muted pfl-note" id="pfl-rules"></p>
       </section>
 
+      <section class="cc-card ov-card" id="ov-card" aria-labelledby="ov-h" hidden>
+        <div class="cc-card-head">
+          <h2 id="ov-h">Options read <span class="cc-muted">· NSE option chain, analysis only</span></h2>
+          <span class="ov-controls">
+            <select id="ov-under" class="form-control" aria-label="Underlying" onchange="ovLoad()"></select>
+            <input id="ov-custom" class="form-control" placeholder="or any F&amp;O stock" aria-label="Any F&amp;O stock" maxlength="20"
+                   onkeydown="if(event.key==='Enter'){ovLoad(this.value.trim().toUpperCase());}">
+            <select id="ov-exp" class="form-control" aria-label="Expiry" onchange="ovLoad(null, true)"></select>
+            <button type="button" class="btn btn-sm" onclick="ovLoad(null, true, true)">Refresh</button>
+          </span>
+        </div>
+        <p class="cc-muted" id="ov-status" style="margin:0 0 10px">Loading…</p>
+        <div id="ov-body" hidden>
+          <div class="ov-top">
+            <div class="ov-mood">
+              <div class="ov-mood-label" id="ov-mood-label"></div>
+              <div class="ov-gauge" role="meter" aria-label="Options mood" aria-valuemin="-100" aria-valuemax="100" id="ov-gauge">
+                <span class="ov-needle" id="ov-needle"></span>
+              </div>
+              <div class="ov-gauge-scale"><span>Strong bear</span><span>Neutral</span><span>Strong bull</span></div>
+              <div class="cc-muted" id="ov-conf"></div>
+            </div>
+            <div class="ov-tiles" id="ov-tiles"></div>
+          </div>
+          <div class="ov-cols">
+            <div>
+              <h3 class="cc-sub-h">Why this read</h3>
+              <ul class="ov-reasons" id="ov-reasons"></ul>
+              <p class="cc-muted ov-note" id="ov-notes"></p>
+            </div>
+            <div>
+              <h3 class="cc-sub-h">Open interest by strike <span class="cc-muted">· puts left, calls right</span></h3>
+              <div id="ov-oi" class="ov-oi"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <section class="cc-card" id="cpr-card" aria-labelledby="cpr-h">
         <div class="cc-card-head">
           <h2 id="cpr-h">CPR levels <span class="cc-muted">· watching only</span></h2>
@@ -5814,6 +5852,80 @@
     }
     loadCpr();
     setInterval(() => { if (!document.hidden) loadCpr(); }, 60000);
+
+    // ---- Options read (NSE option chain - analysis only) --------------------
+    let ovUnder = null, ovExp = "", ovTimer = null;
+    const ovFmt = (v, d = 0) => v === null || v === undefined ? "–" : Number(v).toLocaleString("en-IN", { maximumFractionDigits: d, minimumFractionDigits: d });
+    const ovLakh = v => !v ? "0" : v >= 1e7 ? `${(v / 1e7).toFixed(2)} Cr` : v >= 1e5 ? `${(v / 1e5).toFixed(1)} L` : ovFmt(v);
+    async function ovLoad(custom, keepExp, fresh) {
+      const card = document.getElementById("ov-card");
+      if (custom) ovUnder = custom;
+      else if (!keepExp) ovUnder = document.getElementById("ov-under").value || ovUnder;
+      if (!keepExp) ovExp = "";
+      else ovExp = document.getElementById("ov-exp").value || "";
+      const q = new URLSearchParams();
+      if (ovUnder) q.set("underlying", ovUnder);
+      if (ovExp) q.set("expiry", ovExp);
+      if (fresh) q.set("fresh", "1");
+      let d;
+      try { d = await (await fetch(`/api/options_view?${q}`, { cache: "no-store" })).json(); }
+      catch (e) { return; }
+      if (!d.enabled) { card.hidden = true; return; }
+      card.hidden = false;
+      const sel = document.getElementById("ov-under");
+      const opts = [...new Set([...(d.underlyings || []), ...(ovUnder ? [ovUnder] : [])])];
+      if (sel.options.length !== opts.length) sel.innerHTML = opts.map(u => `<option>${esc(u)}</option>`).join("");
+      sel.value = d.underlying || ovUnder || opts[0];
+      ovUnder = sel.value;
+      const status = document.getElementById("ov-status"), body = document.getElementById("ov-body");
+      if (d.error) { status.textContent = `Couldn't read the option chain: ${d.error}`; body.hidden = true; return; }
+      status.textContent = `${d.underlying} options expiring ${new Date(d.expiry + "T00:00").toLocaleDateString(undefined, { day: "numeric", month: "short" })} (${d.dte} day${d.dte === 1 ? "" : "s"}) via ${d.broker}, ${d.strikes} strikes · updated ${new Date(d.at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}. Analysis only - nothing here places an option order.`;
+      body.hidden = false;
+      const ex = document.getElementById("ov-exp");
+      ex.innerHTML = (d.expiries || []).map(e => `<option value="${e}">${new Date(e + "T00:00").toLocaleDateString(undefined, { day: "numeric", month: "short", year: "2-digit" })}</option>`).join("");
+      ex.value = d.expiry;
+      const m = d.mood || 0, pos = 50 + m * 46;
+      document.getElementById("ov-needle").style.left = `${pos}%`;
+      document.getElementById("ov-gauge").setAttribute("aria-valuenow", String(Math.round(m * 100)));
+      const lab = document.getElementById("ov-mood-label");
+      lab.textContent = d.mood_label;
+      lab.className = "ov-mood-label " + (m >= 0.08 ? "cc-pos" : m <= -0.08 ? "cc-neg" : "");
+      document.getElementById("ov-conf").textContent = `Confidence ${d.confidence}% · score ${d.score > 0 ? "+" : ""}${d.score}` + (d.event && d.event.length ? " · event risk" : "");
+      const t = d.trend || {};
+      const tiles = [
+        ["Spot", ovFmt(d.spot, 2), t.available && t.chg_pct !== null ? `${t.chg_pct > 0 ? "+" : ""}${t.chg_pct}% today` : ""],
+        ["Put / call OI (PCR)", d.pcr ?? "–", d.pcr_change !== null && d.pcr_change !== undefined ? `today's new OI ratio ${d.pcr_change}` : `puts ${ovLakh(d.put_oi)} · calls ${ovLakh(d.call_oi)}`],
+        ["Put wall (support)", ovFmt(d.support), d.support2 ? `next ${ovFmt(d.support2)}` : ""],
+        ["Call wall (resistance)", ovFmt(d.resistance), d.resistance2 ? `next ${ovFmt(d.resistance2)}` : ""],
+        ["Expected move to expiry", d.expected_move_pct !== null ? `±${ovFmt(d.expected_move_pct, 2)}%` : "–", d.expected_move_pts ? `±${ovFmt(d.expected_move_pts, 1)} pts · ±${ovFmt(d.expected_move_1d_pct, 2)}% a day` : ""],
+        ["ATM IV", d.atm_iv !== null ? `${d.atm_iv}%` : "–", d.term_atm_iv ? `monthly ${d.term_atm_iv}%` : ""],
+        ["Trend", t.available ? `EMA ${ovFmt(t.ema20)} / ${ovFmt(t.ema50)}` : "–", t.available && t.rsi14 !== null ? `RSI ${t.rsi14}` : "daily candles needed"],
+      ];
+      document.getElementById("ov-tiles").innerHTML = tiles.map(([k, v, sub]) =>
+        `<div class="ov-tile"><div class="cc-muted">${esc(k)}</div><div class="ov-v">${esc(String(v))}</div><div class="cc-muted ov-sub">${esc(sub)}</div></div>`).join("");
+      document.getElementById("ov-reasons").innerHTML = (d.reasons || []).map(r => `<li>${esc(r)}</li>`).join("") || "<li>No strong signals either way.</li>";
+      document.getElementById("ov-notes").textContent = (d.notes || []).join(" · ");
+      // open interest chart: puts to the left, calls to the right, one row per strike
+      const rows = d.oi_view || [];
+      const max = Math.max(1, ...rows.map(r => Math.max(r.ce_oi || 0, r.pe_oi || 0)));
+      const atmK = d.atm;
+      // what a strike's OI move means for the STOCK: call buying / put writing lean up, call writing / put buying lean down
+      const UP = { ce: ["Long buildup", "Short covering"], pe: ["Short buildup", "Long unwinding"] };
+      const WHY = { "Long buildup": "bought", "Short buildup": "written", "Short covering": "writers covering", "Long unwinding": "buyers exiting" };
+      const tag = (b, k) => b ? `<span class="ov-build ${UP[k].includes(b) ? "ov-up" : "ov-down"}" title="${k === "ce" ? "Calls" : "Puts"} ${WHY[b]} - leans ${UP[k].includes(b) ? "up" : "down"} for the stock">${esc(b)}</span>` : "";
+      document.getElementById("ov-oi").innerHTML = rows.map(r => {
+        const wallP = r.strike === d.support, wallC = r.strike === d.resistance;
+        return `<div class="ov-row${r.strike === atmK ? " ov-atm" : ""}" title="${ovFmt(r.strike)}: puts ${ovLakh(r.pe_oi)}${r.pe_chg !== null ? ` (${r.pe_chg > 0 ? "+" : ""}${ovLakh(Math.abs(r.pe_chg))} ${r.pe_chg < 0 ? "less" : "more"})` : ""}, calls ${ovLakh(r.ce_oi)}${r.ce_chg !== null ? ` (${r.ce_chg > 0 ? "+" : ""}${ovLakh(Math.abs(r.ce_chg))} ${r.ce_chg < 0 ? "less" : "more"})` : ""}">
+          <span class="ov-tagl">${tag(r.pe_build, "pe")}</span>
+          <span class="ov-bar ov-put${wallP ? " ov-wall" : ""}"><i style="width:${(r.pe_oi || 0) / max * 100}%"></i></span>
+          <span class="ov-k mono">${ovFmt(r.strike)}</span>
+          <span class="ov-bar ov-call${wallC ? " ov-wall" : ""}"><i style="width:${(r.ce_oi || 0) / max * 100}%"></i></span>
+          <span class="ov-tagr">${tag(r.ce_build, "ce")}</span></div>`;
+      }).join("");
+      clearTimeout(ovTimer);
+      ovTimer = setTimeout(() => { if (!document.hidden) ovLoad(null, true); }, 65000);
+    }
+    ovLoad();
 
     // ---- Scalp session today (live, every 15 s)
     function scEsc(s) { return String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }

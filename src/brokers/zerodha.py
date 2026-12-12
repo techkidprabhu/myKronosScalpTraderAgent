@@ -210,6 +210,61 @@ class ZerodhaClient(BrokerClient):
 
     INDEX_UNDERLYINGS = {"NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "NIFTYNXT50", "SENSEX", "BANKEX"}
     MARKET_LISTS = ("fno",)
+    # Kite's names for the index quotes
+    INDEX_QUOTE = {"NIFTY": "NIFTY 50", "BANKNIFTY": "NIFTY BANK", "FINNIFTY": "NIFTY FIN SERVICE",
+                   "MIDCPNIFTY": "NIFTY MID SELECT", "NIFTYNXT50": "NIFTY NEXT 50"}
+
+    # ---- option chain (ANALYSIS ONLY - src/options_view.py; never traded) ----
+    def _nfo_options(self, name: str) -> list[dict]:
+        today = datetime.now().date()
+        if getattr(self, "_nfo_day", None) != today:
+            self._nfo, self._nfo_day = list(self.kite.instruments("NFO")), today
+        return [i for i in self._nfo if str(i.get("name")).upper() == name and i.get("instrument_type") in ("CE", "PE")]
+
+    def option_expiries(self, underlying: str) -> list:
+        name = str(underlying).upper().split(".")[-1].split(":")[-1]
+        today = datetime.now().date()
+        exps = {i["expiry"] if not isinstance(i["expiry"], datetime) else i["expiry"].date() for i in self._nfo_options(name)}
+        return sorted(d for d in exps if d and d >= today)
+
+    def get_option_chain(self, underlying: str, expiry=None, span: int = 15) -> dict:
+        name = str(underlying).upper().split(".")[-1].split(":")[-1]
+        expiries = self.option_expiries(name)
+        if not expiries:
+            raise BrokerError(f"No NSE options for {name}")
+        exp = expiry if expiry in expiries else expiries[0]
+        ukey = f"NSE:{self.INDEX_QUOTE.get(name, name)}"
+        uq = (self.kite.quote([ukey]) or {}).get(ukey) or {}
+        spot = _num(uq.get("last_price"))
+        if not spot:
+            raise BrokerError(f"No Kite price for {name}")
+        contracts: dict[float, dict[str, str]] = {}
+        for i in self._nfo_options(name):
+            e = i["expiry"].date() if isinstance(i["expiry"], datetime) else i["expiry"]
+            if e == exp:
+                contracts.setdefault(float(i["strike"]), {})[i["instrument_type"]] = f"NFO:{i['tradingsymbol']}"
+        strikes = sorted(contracts)
+        j = min(range(len(strikes)), key=lambda k: abs(strikes[k] - spot))
+        near = strikes[max(0, j - span): j + span + 1]
+        keys = [k for s in near for k in contracts[s].values()]
+        quotes = {}
+        for i in range(0, len(keys), 500):
+            quotes.update(self.kite.quote(keys[i:i + 500]) or {})
+
+        def side(q):
+            q = q or {}
+            d = q.get("depth") or {}
+            return {"ltp": _num(q.get("last_price")), "close": _num((q.get("ohlc") or {}).get("close")),
+                    "oi": _num(q.get("oi")), "volume": _num(q.get("volume")),
+                    "bid": _num(((d.get("buy") or [{}])[0] or {}).get("price")),
+                    "ask": _num(((d.get("sell") or [{}])[0] or {}).get("price"))}
+        chain = [{"strike": s, **{t.lower(): side(quotes.get(k)) for t, k in contracts[s].items()}} for s in near]
+        return {"underlying": name, "spot": spot, "prev_close": _num((uq.get("ohlc") or {}).get("close")),
+                "expiry": exp, "expiries": expiries, "chain": chain}
+
+    def get_underlying_daily(self, underlying: str, n: int = 80) -> pd.DataFrame:
+        name = str(underlying).upper().split(".")[-1].split(":")[-1]
+        return self.get_historical_bars(f"NSE.{self.INDEX_QUOTE.get(name, name)}", "DAY", n)
 
     @staticmethod
     def _real_stock(name: str) -> bool:
