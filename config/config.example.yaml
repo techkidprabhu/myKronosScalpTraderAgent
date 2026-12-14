@@ -437,6 +437,10 @@ options_view:
   broker: angel           # angel | zerodha
   underlyings: [NIFTY, BANKNIFTY]
   span: 15                # strikes each side of the price
+  direction_filter: "off" # off | log | on - no BUY while the index chain reads Bearish, no SELL while Bullish
+  filter_underlying: NIFTY
+  filter_mood: 0.25       # 0.25 = Bullish/Bearish, 0.6 = Strong bull/bear
+  futures_oi: false       # screener column: near-month futures OI buildup per stock
 
 # CPR (Central Pivot Range): levels, a scorecard and - if you switch them on - screening and a direction filter.
 # Once a day per watched symbol the agent stores its daily candles; the

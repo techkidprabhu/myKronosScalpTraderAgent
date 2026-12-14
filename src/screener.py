@@ -20,7 +20,7 @@ import time
 
 import pandas as pd
 
-from src import base_breakout, cpr, momentum
+from src import base_breakout, cpr, momentum, nse_mood
 from src.orchestrator import bars_to_df
 from src.moomoo_client import MoomooClient, _num
 
@@ -174,6 +174,9 @@ class Screener:
         # Intraday strength (src/momentum.py): move since the open against the
         # stock's normal daily range, and its sector's strength. off = as before.
         self.mom_cfg = momentum.settings(config)
+        # Near-month futures OI buildup per stock (src/nse_mood.py; NSE only, off by default)
+        self.fut_on = nse_mood.settings(config)["futures_oi"]
+        self._fut: dict[str, dict] = {}
         self._quotes: dict[str, dict] = {}
         self._mom: dict[str, dict] = {}
         self._mom_summary: dict | None = None
@@ -355,6 +358,13 @@ class Screener:
             self._daily = base_breakout.DailyHistory(self.broker, self.daily_store)
         if mom_on and prefiltered:
             prefiltered = self._momentum(prefiltered)
+        self._fut = {}
+        if self.fut_on and prefiltered:
+            try:
+                self._fut = nse_mood.futures_buildup(self.broker, prefiltered)
+                logger.info("Futures OI: %d/%d stocks have futures", len(self._fut), len(prefiltered))
+            except Exception:
+                logger.warning("Futures OI read failed - no buildup column this run", exc_info=True)
         for symbol in prefiltered:
             try:
                 bars = self.broker.get_historical_bars(
@@ -392,6 +402,8 @@ class Screener:
                     cand["squeeze"] = compute_squeeze(df, int(sc["squeeze_period"]))
                 if mom_on:
                     cand.update(self._mom.get(symbol, {}))
+                if self._fut:
+                    cand.update(self._fut.get(symbol, {}))
                 if base_on:
                     daily = self._daily.get(symbol, self.base_cfg["history_days"])
                     cand.update(base_breakout.analyse(daily, self.base_cfg))
@@ -434,6 +446,7 @@ class Screener:
             "benchmark": benchmark, "benchmark_return_pct": bench_ret,
             "rs_lookback": int(self.score_cfg["rs_lookback"]),
             "cpr_mode": self.cpr_cfg["screen"], "allow_short": self.allow_short,
+            "futures_oi": bool(self._fut),
             "momentum": ({"mode": self.mom_cfg["mode"], **(self._mom_summary or {})} if mom_on else None),
             "ranked_by": ("cpr_bias" if self.cpr_cfg["screen"] in ("rank", "only")
                           else "momentum" if self.mom_cfg["mode"] in ("rank", "only")

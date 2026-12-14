@@ -16,6 +16,17 @@ that heading to the new version and date, and tag the commit
 ## [Unreleased]
 
 ### Added
+- **NSE F&O reads in the scalp loop** (Angel One / Zerodha; analysis only,
+  both off by default, under `options_view:`):
+  - `direction_filter: off | log | on` - the index option chain's mood
+    (NIFTY by default) as a market-direction filter: no BUY while it reads
+    Bearish or worse, no SELL while it reads Bullish or better
+    (`filter_mood`). Read every 5 minutes, shared by all workers; lets
+    trades through when it can't be read; brokers without option data
+    (moomoo, IG, Tiger) are never filtered.
+  - `futures_oi: true` - a **Futures OI** screener column: near-month
+    stock futures price change + OI change since the last session = long
+    buildup, short buildup, short covering or long unwinding. Shown only.
 - **Options read card** (Command Center; `options_view.enabled`, off by
   default; Angel One or Zerodha as the data broker). Analysis only - it
   never places an option order. For NIFTY / BANKNIFTY or any F&O stock it
