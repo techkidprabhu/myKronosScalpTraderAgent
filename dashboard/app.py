@@ -2381,6 +2381,21 @@ def get_brokers():
                     "multi": sum(1 for s in specs if s.enabled) > 1, "auto": auto})
 
 
+def _env_sandbox(adapter: str) -> bool | None:
+    """Paper (True) or live (False) from the same .env settings the broker
+    clients read - so a broker shows PAPER / LIVE without a connection."""
+    env = os.environ.get
+    if adapter == "moomoo":
+        return env("MOOMOO_TRADING_ENV", "SIMULATE").upper() != "REAL"
+    if adapter == "ig":
+        return env("IG_ACC_TYPE", "DEMO").upper() != "LIVE"
+    if adapter == "tiger":
+        return env("TIGER_SANDBOX", "true").lower() == "true"
+    if adapter in ("zerodha", "angel"):
+        return False                       # no paper accounts
+    return None
+
+
 AGENT_STALE_SECONDS = 600     # no market-phase heartbeat for this long = that broker's agent isn't running
 
 
@@ -2393,7 +2408,12 @@ def _connection_view(spec, health: dict | None, phase: dict | None, now: float) 
     client = st.get("client")
     agent_seen = (phase or {}).get("ts")
     agent_up = bool(agent_seen and now - float(agent_seen) < AGENT_STALE_SECONDS)
+    # paper / live: the dashboard's own client, else what the agent recorded, else .env
     sandbox = getattr(client, "sandbox", None) if client is not None else None
+    if not isinstance(sandbox, bool):
+        sandbox = (health or {}).get("sandbox")
+    if not isinstance(sandbox, bool):
+        sandbox = _env_sandbox(spec.adapter)
     if agent_up and health:
         ok = bool(health.get("ok"))
         state = "connected" if ok else ("reconnecting" if health.get("failures") else "disconnected")

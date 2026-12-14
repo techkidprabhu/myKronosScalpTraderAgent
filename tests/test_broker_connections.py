@@ -83,6 +83,43 @@ def test_stopped_agent_falls_back_to_the_dashboard(env):
     assert b["tiger"]["state"] == "unknown" and b["tiger"]["agent_seen"] is None
 
 
+def test_paper_live_without_a_dashboard_connection(env, monkeypatch):
+    c, agent = env
+    monkeypatch.setenv("IG_ACC_TYPE", "DEMO")
+    monkeypatch.setenv("MOOMOO_TRADING_ENV", "SIMULATE")
+    monkeypatch.setenv("TIGER_SANDBOX", "false")
+    agent("moomoo", True)                     # agent running, dashboard never connected to any of them
+    agent("ig", True)
+    _, b = get(c)
+    assert b["ig"]["sandbox"] is True and b["moomoo"]["sandbox"] is True and b["tiger"]["sandbox"] is False
+    monkeypatch.setenv("IG_ACC_TYPE", "LIVE")
+    assert get(c)[1]["ig"]["sandbox"] is False
+
+
+def test_agent_recorded_mode_wins_over_env(env, monkeypatch, tmp_path):
+    c, agent = env
+    monkeypatch.setenv("IG_ACC_TYPE", "LIVE")
+    agent("ig", True)
+    log = AuditLog(str(tmp_path / "audit_ig.db"))
+    h = log.get_kv(BROKER_HEALTH_KEY)
+    log.set_kv(BROKER_HEALTH_KEY, {**h, "sandbox": True})
+    log.close()
+    assert get(c)[1]["ig"]["sandbox"] is True
+
+
+def test_agent_records_paper_or_live(tmp_path):
+    from src.orchestrator import Orchestrator
+    o = Orchestrator.__new__(Orchestrator)
+    o.audit_log = AuditLog(str(tmp_path / "a.db"))
+    o.broker_ok, o._ping_failures = True, 0
+    o.broker = SimpleNamespace(sandbox=True)
+    o._publish_health("connected")
+    assert o.audit_log.get_kv(BROKER_HEALTH_KEY)["sandbox"] is True
+    o.broker = SimpleNamespace()
+    o._publish_health("connected")
+    assert o.audit_log.get_kv(BROKER_HEALTH_KEY)["sandbox"] is None
+
+
 def test_never_opens_a_connection_and_needs_login(env, monkeypatch):
     c, _ = env
     monkeypatch.setattr(dash, "get_broker", lambda *a, **k: pytest.fail("must not connect"))

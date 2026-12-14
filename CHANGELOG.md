@@ -15,6 +15,14 @@ that heading to the new version and date, and tag the commit
 
 ## [Unreleased]
 
+### Fixed
+- **Broker connections: IG (and any broker the dashboard isn't showing) had
+  no PAPER / LIVE tag.** The tag came only from the dashboard's own
+  connection, which exists just for the broker being viewed. Each agent now
+  records paper/live in its health check, and without either the dashboard
+  reads it from the same `.env` settings the clients use (IG_ACC_TYPE,
+  MOOMOO_TRADING_ENV, TIGER_SANDBOX; Zerodha/Angel are always live).
+
 ### Added
 - **Broker connections** (ported from AiTradecall): a header badge with a
   status dot per enabled broker (green connected, amber reconnecting, red

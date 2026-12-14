@@ -1559,9 +1559,12 @@ class Orchestrator:
     def _publish_health(self, detail: str):
         prev = self.audit_log.get_kv(BROKER_HEALTH_KEY, {}) or {}
         since = prev.get("since") if prev.get("ok") == self.broker_ok else time.time()
+        sandbox = getattr(getattr(self, "broker", None), "sandbox", None)
         self.audit_log.set_kv(BROKER_HEALTH_KEY, {
             "ok": self.broker_ok, "detail": detail, "ts": time.time(), "since": since or time.time(),
             "failures": self._ping_failures,
+            # paper / live, for the dashboard's broker connections card
+            "sandbox": sandbox if isinstance(sandbox, bool) else None,
         })
 
     def _connect(self):
