@@ -2381,6 +2381,72 @@ def get_brokers():
                     "multi": sum(1 for s in specs if s.enabled) > 1, "auto": auto})
 
 
+AGENT_STALE_SECONDS = 600     # no market-phase heartbeat for this long = that broker's agent isn't running
+
+
+def _connection_view(spec, health: dict | None, phase: dict | None, now: float) -> dict:
+    """One broker's connection as AiTradecall shows it: a state for the dot,
+    paper/live, and the detail behind it. The agent's own health check (in
+    that broker's DB) wins while the agent runs; otherwise the dashboard's
+    own client for that broker says what it can."""
+    st = _clients.get(spec.name) or {}
+    client = st.get("client")
+    agent_seen = (phase or {}).get("ts")
+    agent_up = bool(agent_seen and now - float(agent_seen) < AGENT_STALE_SECONDS)
+    sandbox = getattr(client, "sandbox", None) if client is not None else None
+    if agent_up and health:
+        ok = bool(health.get("ok"))
+        state = "connected" if ok else ("reconnecting" if health.get("failures") else "disconnected")
+        detail = None if ok else health.get("detail")
+        source = "agent"
+    elif client is not None:
+        state, detail, source = "connected", None, "dashboard"
+    elif st.get("error"):
+        state, detail, source = "disconnected", st.get("error"), "dashboard"
+    elif health and not health.get("ok"):
+        state, detail, source = "disconnected", health.get("detail"), "agent"
+    else:
+        state, detail, source = "unknown", None, None
+    return {"name": spec.name, "label": spec.label, "adapter": spec.adapter,
+            "market": spec.market or _spec_market(spec), "data_source": spec.data_source,
+            "state": state, "detail": detail, "source": source, "sandbox": sandbox,
+            "failures": (health or {}).get("failures") or 0,
+            "since": (health or {}).get("since") if source == "agent" else None,
+            "agent_running": agent_up, "agent_seen": agent_seen,
+            "phase": (phase or {}).get("phase") if agent_up else None}
+
+
+@app.route("/api/broker_connections", methods=["GET"])
+def get_broker_connections():
+    """Connection state of every enabled broker, for the header badge and the
+    Command Center card. Reads only: never opens a broker connection."""
+    raw = load_raw_config()
+    try:
+        specs = [s for s in broker_specs(raw) if s.enabled]
+    except ValueError as exc:
+        raise BadRequest(f"config.yaml brokers section: {exc}") from None
+    now = time.time()
+    out = []
+    for spec in specs:
+        health = phase = None
+        if spec.db_path.exists():
+            try:
+                conn = sqlite3.connect(str(spec.db_path))
+                for key in (BROKER_HEALTH_KEY, PHASE_KEY):
+                    row = conn.execute("SELECT value FROM kv WHERE key = ?", (key,)).fetchone()
+                    if row:
+                        if key == BROKER_HEALTH_KEY:
+                            health = json.loads(row[0])
+                        else:
+                            phase = json.loads(row[0])
+                conn.close()
+            except (sqlite3.Error, ValueError):
+                pass
+        out.append(_connection_view(spec, health, phase, now))
+    off = sum(1 for s in broker_specs(raw) if not s.enabled)
+    return jsonify({"brokers": out, "current": current_spec(raw).name, "switched_off": off, "ts": now})
+
+
 def _get_path(cfg: dict, key: str):
     cur = cfg
     for part in key.split("."):
