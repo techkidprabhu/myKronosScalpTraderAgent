@@ -16,6 +16,15 @@ that heading to the new version and date, and tag the commit
 ## [Unreleased]
 
 ### Added
+- **Broker connections** (ported from AiTradecall): a header badge with a
+  status dot per enabled broker (green connected, amber reconnecting, red
+  disconnected) plus PAPER/LIVE, and a Command Center card with one tile per
+  broker: market, state and for how long, failed checks, whether its agent
+  is running (and the market phase), the error when it's down, where prices
+  come from, and a Show button to switch the dashboard to it. Uses each
+  broker agent's own health check; falls back to the dashboard's connection
+  when that agent isn't running. Refreshes every 20 s and never opens a
+  broker connection. `GET /api/broker_connections`.
 - **NSE F&O reads in the scalp loop** (Angel One / Zerodha; analysis only,
   both off by default, under `options_view:`):
   - `direction_filter: off | log | on` - the index option chain's mood

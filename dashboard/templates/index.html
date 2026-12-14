@@ -60,6 +60,11 @@
         <span id="broker-funds" class="mono" style="color:var(--accent-green); opacity:0.9;"></span>
       </div>
 
+      <button type="button" id="badge-conns" class="badge info bc-badge" hidden
+              onclick="bcShow()" title="Connection of every enabled broker - click for details">
+        <span id="bc-badge-text">BROKERS: —</span>
+      </button>
+
       <div id="badge-kronos" class="badge purple">
         <span>🤖 KRONOS: BASE (OFFLINE)</span>
       </div>
@@ -252,6 +257,14 @@
           <div class="cc-session-legend" id="cc-session-legend"></div>
         </div>
         <div class="cc-live" id="cc-live"><span class="cc-live-dot"></span><span id="cc-live-text">Connecting…</span></div>
+      </section>
+
+      <section class="cc-card bc-card" id="bc-card" aria-labelledby="bc-h" hidden>
+        <div class="cc-card-head">
+          <h2 id="bc-h">Broker connections</h2>
+          <span class="cc-muted" id="bc-sub">Checking…</span>
+        </div>
+        <div class="bc-tiles" id="bc-tiles"></div>
       </section>
 
       <section class="cc-card ar-card" id="ar-card" aria-labelledby="ar-h">
@@ -7039,6 +7052,61 @@
         console.warn("Could not load brokers:", err);
       }
     }
+
+    // ---- Broker connections (header badge + Command Center card; ported from AiTradecall) ----
+    const BC_TEXT = { connected: "connected", reconnecting: "reconnecting", disconnected: "disconnected", unknown: "not checked yet" };
+    function bcAgo(ts) {
+      if (!ts) return "";
+      const s = Math.max(0, Date.now() / 1000 - ts);
+      return s < 90 ? `${Math.round(s)}s` : s < 5400 ? `${Math.round(s / 60)} min` : s < 172800 ? `${Math.round(s / 3600)} h` : `${Math.round(s / 86400)} d`;
+    }
+    function bcMode(b) { return b.sandbox == null ? "" : b.sandbox ? "PAPER" : "LIVE"; }
+    function bcShow() {
+      switchTab("command-center");
+      const c = document.getElementById("bc-card");
+      if (c && !c.hidden) c.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+    function bcPick(name) {
+      try { localStorage.setItem("brokerMode", "manual"); localStorage.setItem("broker", name); localStorage.removeItem("activeSymbol"); } catch (e) {}
+      location.reload();
+    }
+    async function loadConnections() {
+      let d;
+      try { d = await (await fetch("/api/broker_connections")).json(); }
+      catch (err) { console.warn("Broker connections unavailable:", err); return; }
+      const list = d.brokers || [];
+      const badge = document.getElementById("badge-conns"), card = document.getElementById("bc-card");
+      badge.hidden = card.hidden = !list.length;
+      if (!list.length) return;
+      const showing = (typeof currentBroker !== "undefined" && currentBroker) || d.current;
+      const down = list.filter(b => b.state === "disconnected" || b.state === "reconnecting");
+      const anyLive = list.some(b => b.sandbox === false);
+      badge.className = "badge bc-badge " + (down.length ? "danger" : list.some(b => b.state === "unknown" || !b.agent_running) ? "warning" : anyLive ? "info" : "purple");
+      document.getElementById("bc-badge-text").innerHTML = "BROKERS: " + list.map(b =>
+        `<span class="bc-b"><span class="sdot ${esc(b.state)}"></span>${esc(b.name)}${bcMode(b) ? "·" + bcMode(b) : ""}</span>`).join(" ") + (down.length ? " ⚠" : "");
+      badge.title = list.map(b => `${b.label}: ${BC_TEXT[b.state] || b.state}${b.detail ? " - " + b.detail : ""}`).join("\n") + "\nClick for details";
+      document.getElementById("bc-sub").textContent =
+        `${list.length} enabled${d.switched_off ? ` · ${d.switched_off} switched off` : ""} · checked ${fmtTime(new Date(), true)}`;
+      document.getElementById("bc-tiles").innerHTML = list.map(b => {
+        const mode = bcMode(b);
+        const since = b.since && b.state !== "unknown" ? ` for ${bcAgo(b.since)}` : "";
+        const fails = b.failures ? ` · ${b.failures} failed check${b.failures > 1 ? "s" : ""}` : "";
+        const agent = b.agent_running ? `agent running${b.phase ? " (" + esc(b.phase) + ")" : ""}`
+                    : b.agent_seen ? `agent last seen ${bcAgo(b.agent_seen)} ago` : "agent not started";
+        const from = b.source === "dashboard" ? " · seen by the dashboard" : "";
+        const here = b.name === showing;
+        return `<div class="bc-tile ${esc(b.state)}${here ? " here" : ""}">
+          <div class="bc-t"><span class="sdot ${esc(b.state)}"></span><span class="bc-name">${esc(b.label || b.name)}</span>
+            ${mode ? `<span class="badge ${mode === "LIVE" ? "danger" : "purple"} bc-mode">${mode}</span>` : ""}
+            ${here ? `<span class="bc-here">showing</span>` : `<button type="button" class="btn btn-sm bc-go" onclick="bcPick('${esc(b.name)}')">Show</button>`}</div>
+          <div class="bc-m">${esc(b.market)} · <b>${esc(BC_TEXT[b.state] || b.state)}</b>${since}${fails}</div>
+          <div class="bc-m">${agent}${from}${b.data_source && b.data_source !== b.adapter ? " · prices from " + esc(b.data_source) : ""}</div>
+          ${b.detail && b.state !== "connected" ? `<div class="bc-err" title="${esc(b.detail)}">${esc(b.detail)}</div>` : ""}
+        </div>`;
+      }).join("");
+    }
+    loadConnections();
+    setInterval(() => { if (!document.hidden) loadConnections(); }, 20000);
 
     // in auto mode, check every minute whether the other market has opened
     if (BROKER_AUTO) setInterval(() => { if (!document.hidden) loadBrokers(); }, 60000);
