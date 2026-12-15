@@ -552,3 +552,36 @@ def test_dashboard_shares_one_candle_fetch(fresh_pacer, monkeypatch):
     a.get_historical_bars("NSE.RELIANCE", "MIN_5", 3)
     a.get_historical_bars("NSE.RELIANCE", "MIN_5", 3)
     assert n["calls"] == 4
+
+
+def test_candle_breaker_stops_knocking_while_angel_blocks_history(fresh_pacer, monkeypatch):
+    mod, clock, sleeps = fresh_pacer
+    from src.brokers.angel import AngelClient
+    monkeypatch.setattr(mod, "_candle_block", {"until": 0.0, "next": mod.CANDLE_BLOCK_FIRST, "wall_until": 0.0})
+    api = FakeSmart()
+    real = api.getCandleData
+    state = {"blocked": True, "calls": 0}
+
+    def candles(params):
+        state["calls"] += 1
+        if state["blocked"]:
+            raise Exception("Couldn't parse the JSON response received from the server: "
+                            "b'Access denied because of exceeding access rate'")
+        return real(params)
+    api.getCandleData = candles
+    a = AngelClient(market="NSE", api=api, scrip=SCRIP)
+    with pytest.raises(mod.CandlesBlocked, match="paused for 1 min"):
+        a.get_historical_bars("NSE.RELIANCE", "MIN_5", 3)
+    assert state["calls"] == 1 + mod.ACCESS_RATE_RETRIES                 # one short retry, then stop
+    with pytest.raises(mod.CandlesBlocked, match="trying again in"):
+        a.get_historical_bars("NSE.ITC", "MIN_5", 3)
+    assert state["calls"] == 2                                            # no request while paused
+    assert mod.candle_block_status()["blocked"]
+    clock["t"] += 61
+    with pytest.raises(mod.CandlesBlocked, match="paused for 2 min"):      # still blocked: longer pause
+        a.get_historical_bars("NSE.RELIANCE", "MIN_5", 3)
+    clock["t"] += 121
+    state["blocked"] = False
+    assert len(a.get_historical_bars("NSE.RELIANCE", "MIN_5", 3)) == 3
+    assert mod._candle_block["next"] == mod.CANDLE_BLOCK_FIRST            # healthy: reset
+    assert not mod.candle_block_status()["blocked"]

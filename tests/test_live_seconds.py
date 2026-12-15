@@ -135,3 +135,15 @@ def test_watch_says_who_streams(client, monkeypatch):  # noqa: F811
     monkeypatch.setattr(dash, "LIVE_WATCH_PATH", tmp / "watch.json")
     r = c.post("/api/ticks/watch", json={"symbol": "US.PLTR"}, headers=AUTH).get_json()
     assert r["streamed_by"] == "dashboard" and r["agent_running"] is False
+
+
+def test_bars_report_a_candle_block_as_503(client, monkeypatch):  # noqa: F811
+    c, tmp = client
+    from src.brokers import angel as mod
+
+    class B:
+        def get_historical_bars(self, *a):
+            raise mod.CandlesBlocked("Angel is refusing candle history right now (its rate limit) - paused for 1 min.")
+    monkeypatch.setattr(dash, "get_broker", lambda name=None: B())
+    r = c.get("/api/bars?symbol=NSE.ASKAUTOLTD&timeframe=MIN_3", headers=AUTH)
+    assert r.status_code == 503 and r.get_json()["candles_blocked"] is True and "paused" in r.get_json()["error"]

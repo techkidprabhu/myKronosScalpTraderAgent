@@ -105,6 +105,29 @@ _CANDLE_LOCK = threading.Lock()   # candle requests: one at a time, CANDLE_MIN_I
 _last_candle = [0.0]
 _candle_cache: dict = {}
 _candle_cache_lock = threading.Lock()
+# Candle circuit breaker: when Angel blocks candle history ("access rate")
+# it stays blocked for minutes, and every further request can extend the
+# block. After a refusal survives one short retry, candle requests stop for
+# CANDLE_BLOCK_FIRST s (doubling on each block in a row, up to
+# CANDLE_BLOCK_MAX) and fail at once with a clear message. A success resets
+# it. Live ticks, quotes, positions and orders are unaffected.
+CANDLE_BLOCK_FIRST = 60.0
+CANDLE_BLOCK_MAX = 900.0
+ACCESS_RATE_RETRIES = 1
+_candle_block = {"until": 0.0, "next": CANDLE_BLOCK_FIRST, "wall_until": 0.0}
+
+
+class CandlesBlocked(BrokerError):
+    """Angel is refusing candle history for now (its rate limit)."""
+
+
+def candle_block_status(now: float | None = None) -> dict:
+    """{"blocked": bool, "until": wall-clock epoch or None} - for the dashboard."""
+    now = time.monotonic() if now is None else now
+    blocked = now < _candle_block["until"]
+    return {"blocked": blocked, "until": _candle_block["wall_until"] if blocked else None}
+
+
 NO_PACE = {"setAccessToken", "setRefreshToken", "setFeedToken", "setUserId", "setSessionExpiryHook",
            "getfeedToken", "getAccessToken", "getUserId", "getrefreshToken"}
 
@@ -472,16 +495,37 @@ class AngelClient(BrokerClient):
         """One candle request, spaced from the previous one (all threads
         share the account's limit) and retried when Angel throttles it."""
         wait = CANDLE_BACKOFF
+        refusals = 0
         for attempt in range(CANDLE_RETRIES + 1):
             with _CANDLE_LOCK:
-                gap = CANDLE_MIN_INTERVAL - (time.monotonic() - _last_candle[0])
+                now = time.monotonic()
+                if now < _candle_block["until"]:
+                    left = _candle_block["until"] - now
+                    raise CandlesBlocked(
+                        f"Angel is refusing candle history right now (its rate limit) - trying again in "
+                        f"{left / 60:.0f} min ({time.strftime('%H:%M', time.localtime(_candle_block['wall_until']))}). "
+                        "Live ticks, quotes and orders still work.")
+                gap = CANDLE_MIN_INTERVAL - (now - _last_candle[0])
                 if gap > 0:
                     time.sleep(gap)
                 try:
-                    return _data(self.api.getCandleData(params)) or []
+                    rows = _data(self.api.getCandleData(params)) or []
+                    _candle_block["next"] = CANDLE_BLOCK_FIRST          # healthy again
+                    return rows
                 except Exception as exc:  # noqa: BLE001
-                    if "access rate" in str(exc).lower():
+                    access_rate = "access rate" in str(exc).lower()
+                    if access_rate:
                         _note_throttle()
+                        refusals += 1
+                        if refusals > ACCESS_RATE_RETRIES:              # still refused: stop knocking for a while
+                            pause = _candle_block["next"]
+                            _candle_block.update(until=time.monotonic() + pause, wall_until=time.time() + pause,
+                                                 next=min(pause * 2, CANDLE_BLOCK_MAX))
+                            logger.warning("Angel keeps refusing candle history (access rate) - pausing candle "
+                                           "requests for %.0f s", pause)
+                            raise CandlesBlocked(
+                                f"Angel is refusing candle history right now (its rate limit) - paused for "
+                                f"{pause / 60:.0f} min. Live ticks, quotes and orders still work.") from exc
                     if attempt == CANDLE_RETRIES or not _rate_limited(exc):
                         raise
                     logger.info("Angel throttled a candle request (%s) - retry %d/%d in %.0fs",

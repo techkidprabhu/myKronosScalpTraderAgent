@@ -681,6 +681,10 @@ def get_bars():
             "overlays": overlays,
             "last_close": float(df["close"].iloc[-1]),
         })
+    except _angel_mod.CandlesBlocked as exc:
+        logger.info("Bars for %s: %s", symbol, exc)          # expected while Angel blocks history - no traceback
+        return jsonify({"error": str(exc), "candles_blocked": True,
+                        "until": _angel_mod.candle_block_status()["until"]}), 503
     except Exception as exc:
         logger.exception("Failed to fetch bars for %s: %s", symbol, exc)
         return jsonify({"error": str(exc)}), 500
