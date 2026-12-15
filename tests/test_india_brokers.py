@@ -459,3 +459,16 @@ def test_angel_spaces_out_candle_requests(angel, monkeypatch):
     angel.get_historical_bars("NSE.RELIANCE", "MIN_5", 3)
     angel.get_historical_bars("NSE.ITC", "MIN_5", 3)
     assert mod.CANDLE_MIN_INTERVAL in sleeps                           # the second request waited
+
+
+def test_angel_unknown_symbol_suggests_close_matches():
+    from src.brokers.angel import AngelClient
+    from src.brokers.base import BrokerError
+    rows = list(SCRIP) + [{"token": "20152", "symbol": "ASKAUTOLTD-EQ", "name": "ASKAUTOLTD", "exch_seg": "NSE",
+                           "instrumenttype": "", "expiry": "", "strike": "-1", "tick_size": "5"}]
+    a = AngelClient(market="NSE", api=FakeSmart(), scrip=rows)
+    with pytest.raises(BrokerError, match="did you mean NSE.ASKAUTOLTD"):
+        a._ids("NSE.ASKAUTO")
+    with pytest.raises(BrokerError) as e:
+        a._ids("NSE.ZZZZQ")
+    assert "did you mean" not in str(e.value)

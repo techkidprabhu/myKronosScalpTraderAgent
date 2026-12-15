@@ -2189,3 +2189,4 @@ th[aria-sort="descending"] .tk-sort-icon::before { content: "▼" / ""; }
 .sym-tab.custom { border-style: dashed; }
 .sym-tab.custom .sym-x { margin-left: 4px; opacity: .6; padding: 0 2px; }
 .sym-tab.custom .sym-x:hover { opacity: 1; color: var(--accent-red); }
+.chart-updated.chart-err { color: var(--accent-red); }
