@@ -15,6 +15,16 @@ that heading to the new version and date, and tag the commit
 
 ## [Unreleased]
 
+### Fixed
+- **Angel kept refusing candle history ("access rate") even when paced.**
+  Once Angel blocks an account's candle history it stays blocked for
+  minutes, and every further request - including our 1/2/4 s retries - can
+  keep it shut. Now an "access rate" refusal gets one short retry, then
+  candle requests pause for 1 min (doubling on each block in a row, up to
+  15 min; reset on the first success) and fail at once with a clear message
+  instead of hitting Angel. The chart says so and points to the 1-second
+  live-tick view, which still works (as do quotes, positions and orders).
+
 ### Added
 - **Buy / Sell / Close from the Live Terminal.** A trade bar under the chart
   for the symbol on screen: quantity (blank = your default), **Buy**,

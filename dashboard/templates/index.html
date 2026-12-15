@@ -2571,7 +2571,7 @@
         const res = await fetch(url);
         const data = await res.json();
         if (seq !== chartRequestSeq) return;  // user switched symbol/timeframe meanwhile
-        if (data.error) throw new Error(data.error);
+        if (data.error) { const e = new Error(data.error); e.blocked = !!data.candles_blocked; throw e; }
 
         const shownTf = data.timeframe || tf;
         const priceSub = document.getElementById("metric-price-sub");
@@ -2641,7 +2641,8 @@
         console.error("Failed to load chart data:", err);
         if (seq === chartRequestSeq) {
           const upd = document.getElementById("chart-updated");
-          if (upd) { upd.textContent = `Couldn't load ${symbol}: ${String(err.message || err).slice(0, 160)}`; upd.classList.add("chart-err"); }
+          const tip = err.blocked ? (liveTicksOn ? " Meanwhile: Candles → 1 sec (live ticks)." : " Turn on Live ticks and pick Candles → 1 sec meanwhile.") : "";
+          if (upd) { upd.textContent = `Couldn't load ${symbol}: ${String(err.message || err).slice(0, 200)}${tip}`; upd.classList.add("chart-err"); }
           if (typeof isCustom === "function" && isCustom(symbol)) showToast(`${symbol}: ${err.message || err}`, { kind: "error" });
         }
       }
