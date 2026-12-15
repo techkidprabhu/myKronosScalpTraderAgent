@@ -41,12 +41,13 @@ import threading
 from collections import deque
 import time
 from datetime import datetime
+from zoneinfo import ZoneInfo
 from pathlib import Path
 
 import pandas as pd
 
 from src.brokers.base import BrokerClient, BrokerError, Capabilities, split_symbol
-from src.brokers.india import fetch_chunked, history_window, round_to_instrument, to_frame
+from src.brokers.india import TIMEFRAME_BARS, fetch_chunked, history_window, round_to_instrument, to_frame
 from src.market import round_to_tick
 
 _SCRIP_LOCK = threading.Lock()
@@ -116,6 +117,29 @@ CANDLE_BLOCK_FIRST = 60.0
 CANDLE_BLOCK_MAX = 900.0
 ACCESS_RATE_RETRIES = 1
 _candle_block = {"until": 0.0, "next": CANDLE_BLOCK_FIRST, "wall_until": 0.0}
+
+
+_IST = ZoneInfo("Asia/Kolkata")
+
+
+def _bar_hold_seconds(resolution: str, now: float | None = None) -> float:
+    """Dashboard: how long a candle download stays good - until the current
+    candle closes (NSE bars start 09:15 IST), since history only changes
+    then; the forming candle follows live ticks meanwhile. 0 = use
+    CANDLE_CACHE_SECONDS."""
+    minutes, group = TIMEFRAME_BARS.get(resolution, (None, 1))
+    now = time.time() if now is None else now
+    local = datetime.fromtimestamp(now, _IST)
+    open_ = local.replace(hour=9, minute=15, second=0, microsecond=0)
+    close = local.replace(hour=15, minute=30, second=0, microsecond=0)
+    if local < open_:
+        return (open_ - local).total_seconds() + 5
+    if local >= close or minutes is None:
+        return 1800.0                                    # after the close / daily candles
+    period = minutes * group * 60
+    elapsed = (local - open_).total_seconds()
+    nxt = open_.timestamp() + (int(elapsed // period) + 1) * period
+    return min(nxt, close.timestamp()) - now + 5
 
 
 class CandlesBlocked(BrokerError):
@@ -478,8 +502,8 @@ class AngelClient(BrokerClient):
 
         def cached():
             hit = _candle_cache.get(key)
-            if hit and hit[3] >= n and time.monotonic() - hit[0] < CANDLE_CACHE_SECONDS:
-                return hit[1].tail(n).copy()
+            if hit and hit[3] >= n and time.monotonic() < hit[4]:
+                return self._with_ticks(hit[1].tail(n).copy(), ex, ts, resolution)
             return None
         with _candle_cache_lock:
             got = cached()
@@ -492,15 +516,43 @@ class AngelClient(BrokerClient):
                 if got is not None:
                     return got
                 prev = _candle_cache.get(key)
-            want = max(n, prev[3] if prev and time.monotonic() - prev[0] < CANDLE_CACHE_SECONDS else 0)
+            want = max(n, prev[3] if prev and time.monotonic() < prev[4] else 0)
             df = self._fetch_bars(ex, ts, token, resolution, want)
+            hold = max(CANDLE_CACHE_SECONDS, _bar_hold_seconds(resolution))
             with _candle_cache_lock:
                 if len(_candle_cache) > 200:
                     _candle_cache.clear()
                     _candle_fetch_locks.clear()
                 # holding the api keeps its id unique while cached
-                _candle_cache[key] = (time.monotonic(), df, self.api, want)
-            return df.tail(n).copy()
+                _candle_cache[key] = (time.monotonic(), df, self.api, want, time.monotonic() + hold)
+            return self._with_ticks(df.tail(n).copy(), ex, ts, resolution)
+
+    def _with_ticks(self, df: pd.DataFrame, ex: str, ts: str, resolution: str) -> pd.DataFrame:
+        """Dashboard: move the forming candle with the latest live tick (or
+        start the next one), so cached history still looks live."""
+        if df.empty:
+            return df
+        q = (self.live_quotes() or {}).get(self._canonical(ex, ts))
+        minutes, group = TIMEFRAME_BARS.get(resolution, (None, 1))
+        if not q or not q.get("price") or not q.get("ts_ms") or minutes is None:
+            return df
+        price, tick = float(q["price"]), int(q["ts_ms"])
+        period = minutes * group * 60_000
+        last_t = int(df["time"].iloc[-1])
+        if tick < last_t:
+            return df
+        df = df.reset_index(drop=True)
+        if tick < last_t + period:                                  # inside the last candle
+            i = df.index[-1]
+            df.loc[i, "close"] = price
+            df.loc[i, "high"] = max(float(df.loc[i, "high"]), price)
+            df.loc[i, "low"] = min(float(df.loc[i, "low"]), price)
+        else:                                                       # a new candle has started
+            start = last_t + ((tick - last_t) // period) * period
+            row = {c: df[c].iloc[-1] for c in df.columns}
+            row.update(time=start, open=price, high=price, low=price, close=price, volume=0.0)
+            df = pd.concat([df, pd.DataFrame([row])], ignore_index=True)
+        return df
 
     def _fetch_bars(self, ex: str, ts: str, token: str, resolution: str, num_points: int) -> pd.DataFrame:
         interval = INTERVAL[resolution]

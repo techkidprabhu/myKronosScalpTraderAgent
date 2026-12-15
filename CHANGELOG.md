@@ -16,6 +16,17 @@ that heading to the new version and date, and tag the commit
 ## [Unreleased]
 
 ### Fixed
+- **Angel kept refusing candle history through the afternoon.** Requests
+  30 s apart were refused too: Angel rations candle history over a longer
+  window, and the dashboard spent it re-downloading the whole history every
+  30 s (chart auto-refresh, forecast, Options card). The dashboard now keeps
+  an Angel download until the current candle closes (NSE bars from 09:15
+  IST; 30 min after the close or for daily candles) and moves the forming
+  candle - or starts the next one - from Angel's live ticks meanwhile. A
+  15-minute chart now costs one candle request per 15 minutes instead of
+  about two a minute. The agent still downloads fresh every time.
+
+### Fixed
 - **Angel refused candles right after switching a symbol's timeframe.** The
   chart (400 candles with indicator warm-up) and the Kronos forecast (101)
   asked for the same symbol and timeframe at the same moment; the 15 s
