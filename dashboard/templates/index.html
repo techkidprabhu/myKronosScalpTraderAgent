@@ -326,6 +326,11 @@
               <input type="time" id="pa-sp-qt" onchange="paSpeech({quiet_to: this.value})"></label>
             <button type="button" class="btn btn-sm" onclick="paTest()">Test voice</button>
           </div>
+          <div class="pa-sp-row pa-piper">
+            <label class="pa-mini">Piper voice
+              <input id="pa-sp-model" class="form-control" placeholder="models/piper/en_US-amy-medium.onnx (blank = first in models/piper/)"
+                     onchange="paSpeech({piper_model: this.value.trim()})" spellcheck="false"></label>
+          </div>
           <div class="pa-sp-note" id="pa-sp-note"></div>
           <div class="pa-sp-row">
             <label class="pa-toggle"><input type="checkbox" id="pa-br-on" onchange="paBrowser(this.checked)">
@@ -7240,6 +7245,8 @@
       document.getElementById("pa-sp-vol").value = sp.volume ?? 100;
       document.getElementById("pa-sp-qf").value = sp.quiet_from || "";
       document.getElementById("pa-sp-qt").value = sp.quiet_to || "";
+      const modelBox = document.getElementById("pa-sp-model");
+      if (document.activeElement !== modelBox) modelBox.value = sp.piper_model || "";
       const eng = d.engines || {};
       const found = Object.keys(eng).filter(k => eng[k]);
       const note = document.getElementById("pa-sp-note");
@@ -7247,6 +7254,10 @@
       note.textContent = d.engine
         ? `Voice: ${d.engine}${found.length > 1 ? ` (also installed: ${found.filter(k => k !== d.engine).join(", ")})` : ""}.${sp.quiet_from && sp.quiet_to ? ` Quiet ${sp.quiet_from}–${sp.quiet_to}.` : ""}`
         : "No voice engine found on the agent's computer. Install one: sudo apt install espeak-ng (or piper-tts with a voice model for a natural voice).";
+      const pp = d.piper || {};
+      if ((sp.engine === "piper" || sp.engine === "auto") && !pp.ok && (pp.exe || sp.piper_model))
+        note.textContent += ` Piper not ready: ${(pp.problems || []).join("; ")}.`;
+      else if (pp.ok && d.engine === "piper") note.textContent += ` Using ${pp.model.split("/").pop()}.`;
       document.getElementById("pa-events").innerHTML = (d.events || []).length
         ? `<div class="pa-ev-h">Recent alerts</div>` + d.events.slice(0, 6).map(e =>
             `<div class="pa-ev"><span class="mono">${fmtTime(new Date(e.ts * 1000), true)}</span> ${esc(e.text)}</div>`).join("") : "";

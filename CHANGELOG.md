@@ -15,6 +15,14 @@ that heading to the new version and date, and tag the commit
 
 ## [Unreleased]
 
+### Fixed
+- **Piper wasn't found when installed in the virtualenv.** start.sh runs the
+  venv's Python without putting venv/bin on PATH, so `piper` (from
+  `pip install piper-tts`) was invisible. Speech now also looks next to the
+  agent's Python. A voice in **models/piper/** (git-ignored) is used when no
+  path is set, the Price alerts card has a **Piper voice** field, and the
+  card says exactly what's missing (command, .onnx, its .onnx.json, player).
+
 ### Added
 - **Price alerts with spoken announcements** (Command Center -> Price
   alerts). Set alerts from the dashboard - price above / below, or an open

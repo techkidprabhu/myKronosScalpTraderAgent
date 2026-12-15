@@ -2178,3 +2178,5 @@ th[aria-sort="descending"] .tk-sort-icon::before { content: "▼" / ""; }
   .pa-f #pa-symbol, .pa-num .form-control { width: 100%; }
   .pa-f { flex: 1 1 45%; }
 }
+.pa-piper .pa-mini { display: flex; align-items: center; gap: 6px; flex: 1 1 420px; }
+.pa-piper .form-control { flex: 1; width: auto; min-width: 0; font-family: var(--font-mono); }
