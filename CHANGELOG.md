@@ -15,6 +15,17 @@ that heading to the new version and date, and tag the commit
 
 ## [Unreleased]
 
+### Added
+- **Indicators picker on the Live Terminal chart.** A new "ƒx Indicators"
+  button next to the MAs / VWAP / RSI / S/R toggles. Tick any of 16 indicators
+  and change their settings: three moving averages (EMA, SMA, WMA, HMA or VWMA,
+  any length), Bollinger Bands, Keltner, Donchian, Supertrend (green/red by
+  trend), previous-session pivot points, and in their own panels under the
+  chart RSI, MACD, Stochastic, ADX/DMI, ATR, OBV, MFI and volume ratio, with
+  adjustable guide lines. The chart grows by a panel for each one. The server
+  works them out with the agent's own indicator library. Picks are saved in
+  the browser for every symbol. Display only: the agent's trading is unchanged.
+
 ### Fixed
 - **Yahoo chart fallback failed with "Expecting value".** Yahoo turns scripts
   away without its cookie. The dashboard now keeps one Yahoo session, gets the
