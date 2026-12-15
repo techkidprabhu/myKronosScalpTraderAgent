@@ -25,12 +25,38 @@ import requests
 
 from src.brokers.india import IST, TIMEFRAME_BARS, history_window, to_frame
 
+log = logging.getLogger(__name__)
+
 logger = logging.getLogger(__name__)
 
 URL = "https://query1.finance.yahoo.com/v8/finance/chart/{ticker}"
+HOSTS = ("query1", "query2")                 # Yahoo's two chart servers; the second often answers when the first won't
+COOKIE_URL = "https://fc.yahoo.com"          # sets Yahoo's A3 cookie (the reply itself is a 404 - that's normal)
 HEADERS = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
                          "Chrome/126.0 Safari/537.36"}
 TIMEOUT = 10
+_session = None
+
+
+def _shared_session():
+    """One requests session for the dashboard, so Yahoo's cookie is kept between charts."""
+    global _session
+    if _session is None:
+        _session = requests.Session()
+        _session.headers.update(HEADERS)
+    return _session
+
+
+def _get_cookie(http) -> None:
+    try:
+        http.get(COOKIE_URL, headers=HEADERS, timeout=TIMEOUT, allow_redirects=True)
+    except Exception as exc:  # noqa: BLE001 - the chart call below reports what matters
+        log.debug("Yahoo cookie request failed: %s", exc)
+
+
+def _what_came_back(r) -> str:
+    body = " ".join(str(getattr(r, "text", "") or "").split())[:80]
+    return f"HTTP {getattr(r, 'status_code', '?')}" + (f" '{body}'" if body else " with an empty reply")
 # resolution -> (yahoo interval, minutes to build from it, max days Yahoo serves)
 PLAN = {"MIN_1": ("1m", 1, 7), "MIN_3": ("1m", 3, 7), "MIN_5": ("5m", 5, 59), "MIN_15": ("15m", 15, 59),
         "HOUR_1": ("60m", 60, 729), "HOUR_4": ("60m", 60, 729), "DAY": ("1d", None, 3650)}
@@ -82,14 +108,30 @@ def get_bars(symbol: str, resolution: str, num_points: int, session=None) -> pd.
     days = min(max_days, max(2, math.ceil(history_window(resolution, num_points).days)))
     rng = f"{days}d" if days < 365 else f"{math.ceil(days / 365)}y"
     params = {"interval": interval, "range": rng, "includePrePost": "false"}
-    http = session or requests
-    try:
-        r = http.get(URL.format(ticker=ticker(symbol)), params=params, headers=HEADERS, timeout=TIMEOUT)
-        data = r.json()
-    except YahooError:
-        raise
-    except Exception as exc:  # noqa: BLE001
-        raise YahooError(f"Yahoo didn't answer for {symbol}: {exc}") from exc
+    http = session or _shared_session()
+    data, problems = None, []
+    # query1, then Yahoo's cookie + query1 again, then query2: scripts without Yahoo's cookie are often
+    # turned away with a plain-text "Too Many Requests" that a browser never sees.
+    for i, host in enumerate((HOSTS[0], HOSTS[0], HOSTS[1])):
+        if i == 1:
+            _get_cookie(http)
+        url = URL.format(ticker=ticker(symbol)).replace("query1", host, 1)
+        try:
+            r = http.get(url, params=params, headers=HEADERS, timeout=TIMEOUT)
+        except Exception as exc:  # noqa: BLE001
+            problems.append(f"{host}: {exc}")
+            continue
+        try:
+            data = r.json()
+        except ValueError:
+            problems.append(f"{host}: {_what_came_back(r)}")
+            continue
+        if isinstance(data, dict) and "chart" in data:
+            break
+        problems.append(f"{host}: {_what_came_back(r)}")
+        data = None
+    if data is None:
+        raise YahooError(f"Yahoo didn't answer for {symbol} ({'; '.join(problems)})")
     res = ((data or {}).get("chart") or {}).get("result") or []
     if not res:
         err = ((data or {}).get("chart") or {}).get("error") or {}

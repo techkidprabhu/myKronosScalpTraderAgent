@@ -15,6 +15,12 @@ that heading to the new version and date, and tag the commit
 
 ## [Unreleased]
 
+### Fixed
+- **Yahoo chart fallback failed with "Expecting value".** Yahoo turns scripts
+  away without its cookie. The dashboard now keeps one Yahoo session, gets the
+  cookie, retries, then tries Yahoo's second server. If all of that fails, the
+  error shows what Yahoo replied (e.g. `HTTP 429 'Too Many Requests'`).
+
 ### Added
 - **NSE charts fall back to Yahoo Finance when Angel refuses candle history.**
   The dashboard asks Yahoo (`SYMBOL.NS`, free, no key) for the candles instead

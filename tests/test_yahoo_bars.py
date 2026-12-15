@@ -15,10 +15,12 @@ def ts(h, m, s=0, day=15):
 
 
 class Reply:
-    def __init__(self, data):
-        self.data = data
+    def __init__(self, data, status=200, text=""):
+        self.data, self.status_code, self.text = data, status, text
 
     def json(self):
+        if self.data is None:
+            raise ValueError("Expecting value: line 1 column 1 (char 0)")
         return self.data
 
 
@@ -74,8 +76,37 @@ def test_errors_are_clear():
     class Down:
         def get(self, *a, **k):
             raise OSError("network down")
-    with pytest.raises(yb.YahooError, match="didn't answer"):
+    with pytest.raises(yb.YahooError, match="didn't answer.*network down"):
         yb.get_bars("NSE.ITC", "MIN_15", 5, session=Down())
+
+
+class Picky:
+    """Yahoo turning a script away until it has the cookie (what the iMac saw)."""
+    def __init__(self, good, cookie_fixes=True):
+        self.good, self.cookie_fixes, self.cookie, self.asked = good, cookie_fixes, False, []
+
+    def get(self, url, params=None, headers=None, timeout=None, **kw):
+        self.asked.append(url)
+        if url == yb.COOKIE_URL:
+            self.cookie = self.cookie_fixes
+            return Reply(None, 404, "")
+        if self.cookie:
+            return Reply(self.good)
+        return Reply(None, 429, "Too Many Requests")
+
+
+def test_gets_yahoos_cookie_and_tries_again():
+    s = Picky(chart([ts(3, 45)], [630.0]))
+    df = yb.get_bars("NSE.ASKAUTOLTD", "MIN_15", 5, session=s)
+    assert len(df) == 1 and s.asked[1] == yb.COOKIE_URL and "query1" in s.asked[2]
+
+
+def test_tries_the_second_server_and_says_what_came_back():
+    s = Picky(chart([ts(3, 45)], [630.0]), cookie_fixes=False)
+    with pytest.raises(yb.YahooError) as e:
+        yb.get_bars("NSE.ASKAUTOLTD", "MIN_15", 5, session=s)
+    assert "query2" in s.asked[-1]
+    assert "HTTP 429 'Too Many Requests'" in str(e.value)
 
 
 def test_angel_falls_back_to_yahoo_for_the_dashboard(monkeypatch):
