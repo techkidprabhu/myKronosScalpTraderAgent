@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS price_alerts (
     states TEXT NOT NULL DEFAULT '{}', -- per symbol: {"state", "fired_ts", "price"}
     last_price REAL,
     last_checked REAL,
+    last_error TEXT,                  -- why it couldn't be priced last time (unknown symbol, ...)
     created_ts REAL NOT NULL
 );
 CREATE TABLE IF NOT EXISTS alert_events (
@@ -137,6 +138,9 @@ class AlertStore:
         self.conn = sqlite3.connect(self.path, check_same_thread=False, timeout=10)
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.executescript(SCHEMA)
+        cols = {r[1] for r in self.conn.execute("PRAGMA table_info(price_alerts)")}
+        if "last_error" not in cols:                       # tables made by the first version
+            self.conn.execute("ALTER TABLE price_alerts ADD COLUMN last_error TEXT")
         self.conn.commit()
 
     def _rows(self, sql: str, args=()) -> list[dict]:
@@ -193,10 +197,11 @@ class AlertStore:
             self.conn.commit()
         return n > 0
 
-    def save_state(self, alert_id: int, states: dict, price: float | None, now: float):
+    def save_state(self, alert_id: int, states: dict, price: float | None, now: float, error: str | None = None):
         with self._lock:
             self.conn.execute("UPDATE price_alerts SET states = ?, last_price = COALESCE(?, last_price), "
-                              "last_checked = ? WHERE id = ?", (json.dumps(states), price, now, alert_id))
+                              "last_checked = ?, last_error = ? WHERE id = ?",
+                              (json.dumps(states), price, now, (error or None) and str(error)[:200], alert_id))
             self.conn.commit()
 
     def record(self, alert_id: int, symbol: str, kind: str, price: float | None, text: str,
@@ -243,11 +248,16 @@ class PriceAlertAgent:
         self.live_quote = live_quote              # symbol -> price | None (the live ticks feed)
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self.errors: dict[str, str] = {}          # symbol -> why it had no price on the last pass
 
     # ---- prices ---------------------------------------------------------------
     def prices(self, symbols: list[str]) -> dict[str, float]:
         out: dict[str, float] = {}
+        self.errors = {}
         broker = self.get_broker()
+        if broker is None:
+            self.errors = {s: "broker not connected" for s in symbols}
+            return out
         stream = getattr(broker, "stream", None)
         for s in symbols:                          # 1) the broker's own stream, 2) the live ticks feed
             p = None
@@ -282,7 +292,10 @@ class PriceAlertAgent:
                     p = broker.get_current_price(s)
                     if p:
                         out[s] = float(p)
-                except Exception:  # noqa: BLE001
+                    else:
+                        self.errors[s] = "no price from the broker"
+                except Exception as exc:  # noqa: BLE001
+                    self.errors[s] = str(exc) or type(exc).__name__
                     logger.debug("No price for alert symbol %s", s, exc_info=True)
         return out
 
@@ -308,10 +321,11 @@ class PriceAlertAgent:
             syms = list(positions) if a["symbol"] == ALL_POSITIONS else [a["symbol"]]
             states = dict(a.get("states") or {})
             a["_states"] = states
-            last = None
+            last, err = None, None
             for sym in syms:
                 price = prices.get(sym)
                 if price is None:
+                    err = self.errors.get(sym) or "no price"
                     continue
                 last = price
                 pos = positions.get(sym) if a["kind"].startswith("near_") else None
@@ -336,7 +350,7 @@ class PriceAlertAgent:
                     states[sym] = {**prev, "state": new}
             if a["symbol"] == ALL_POSITIONS:           # forget closed positions
                 states = {s: v for s, v in states.items() if s in positions}
-            self.store.save_state(a["id"], states, last, now)
+            self.store.save_state(a["id"], states, last, now, None if last is not None else err)
         return fired
 
     # ---- thread -----------------------------------------------------------------

@@ -1,5 +1,6 @@
 import argparse
 import ipaddress
+import html
 import json
 import logging
 import os
@@ -2418,8 +2419,90 @@ def _alerts_payload(store) -> dict:
         positions = []
     return {"alerts": store.list(), "events": store.events(0, 20), "positions": positions,
             "speech": s, "engines": _speech.available_engines(s), "engine": _speech.pick_engine(s),
-            "piper": _speech.piper_status(s),
+            "piper": _speech.piper_status(s), "checked_by": alerts_checked_by(current_spec()),
+            "broker_label": current_spec().label,
             "kinds": list(_pa.KINDS)}
+
+
+# Alerts for a broker with no agent running (switched off for trading, like
+# Angel used only for data, or an agent that is stopped) are checked here, by
+# the dashboard, through its own data connection - so they still fire and
+# speak. A broker whose agent runs is left to that agent (no double alerts).
+ALERT_WATCH_SECONDS = 5.0
+_alert_watch: dict = {}                    # broker name -> AlertStore
+_alert_thread: threading.Thread | None = None
+_alert_speaker = None
+
+
+def _agent_running(path: Path, now: float) -> bool:
+    try:
+        conn = sqlite3.connect(str(path))
+        row = conn.execute("SELECT value FROM kv WHERE key = ?", (PHASE_KEY,)).fetchone()
+        conn.close()
+    except sqlite3.Error:
+        return False
+    ts = (json.loads(row[0]) if row else {}).get("ts")
+    return bool(ts and now - float(ts) < AGENT_STALE_SECONDS)
+
+
+def _spec_db(spec) -> Path:
+    return Path(DB_PATH if spec.db_path == ROOT_DIR / "data" / "audit.db" else spec.db_path)
+
+
+def alerts_checked_by(spec, now: float | None = None) -> str:
+    return "agent" if _agent_running(_spec_db(spec), time.time() if now is None else now) else "dashboard"
+
+
+def alert_watch_once(now: float | None = None, get=None) -> list[dict]:
+    """One pass over brokers whose agent isn't running. Returns what fired."""
+    global _alert_speaker
+    now = time.time() if now is None else now
+    get = get or get_broker
+    fired = []
+    try:
+        specs = broker_specs(load_raw_config())
+    except ValueError:
+        return fired
+    for spec in specs:
+        path = _spec_db(spec)
+        if not path.exists() or _agent_running(path, now):
+            continue
+        store = _alert_watch.get(spec.name)
+        if store is None or store.path != str(path):
+            store = _alert_watch[spec.name] = _pa.AlertStore(path)
+        if not any(a["enabled"] for a in store.list()):
+            continue
+        if _alert_speaker is None:
+            _alert_speaker = _speech.Speaker(SPEECH_SETTINGS)
+        label = spec.label
+
+        def fire(text, event, label=label):
+            logger.info("Price alert (%s, checked by the dashboard): %s", label, text)
+            _alert_speaker.say(text)
+            if (load_raw_config().get("price_alerts") or {}).get("telegram", True):
+                from src.telegram_bot import TelegramReporter
+                TelegramReporter().send(f"🔔 <b>Price alert</b> ({html.escape(label)}): {html.escape(text)}")
+        try:
+            fired += _pa.PriceAlertAgent(store, lambda n=spec.name: get(n), store.positions, fire).check(now)
+        except Exception:  # noqa: BLE001
+            logger.exception("Price alert check for %s failed", spec.label)
+    return fired
+
+
+def start_alert_watcher():
+    global _alert_thread
+    if _alert_thread and _alert_thread.is_alive():
+        return
+
+    def run():
+        while True:
+            try:
+                alert_watch_once()
+            except Exception:  # noqa: BLE001
+                logger.exception("Price alert watcher failed")
+            time.sleep(ALERT_WATCH_SECONDS)
+    _alert_thread = threading.Thread(target=run, name="price-alerts-dashboard", daemon=True)
+    _alert_thread.start()
 
 
 @app.route("/api/alerts", methods=["GET"])
@@ -3386,6 +3469,7 @@ def main():
     display_host = "localhost" if loopback else args.host
     print(f"\n  Dashboard login link (keep it private):\n"
           f"  http://{display_host}:{args.port}/?token={DASHBOARD_TOKEN}\n", flush=True)
+    start_alert_watcher()          # price alerts for brokers with no agent running (e.g. Angel for data)
     app.run(host=args.host, port=args.port, debug=False)
 
 
