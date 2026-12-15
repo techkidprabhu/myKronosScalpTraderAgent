@@ -1230,6 +1230,12 @@ def manual_order():
             return jsonify({"error": "quantity must be positive"}), 400
         if not fractional and quantity != int(quantity):
             return jsonify({"error": "quantity must be a whole number"}), 400
+    spec = current_spec()
+    if alerts_checked_by(spec) != "agent":
+        # only a running agent places queued orders; don't leave one waiting to fire later at another price
+        return jsonify({"error": f"No agent is running for {spec.label}, so nothing would place this order. "
+                                 f"Start it (./start.sh agent) or switch to a broker whose agent runs - nothing was queued.",
+                        "agent_running": False}), 409
     from src.audit_log import AuditLog
     audit = AuditLog(str(_db_path()))
     try:

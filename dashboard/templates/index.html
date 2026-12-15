@@ -723,6 +723,15 @@
             <span id="chart-tf-note" class="chart-tf-note"></span>
             <span id="chart-updated" class="chart-updated"></span>
           </div>
+          <div class="lt-trade" id="lt-trade" role="group" aria-label="Trade the symbol on the chart">
+            <span class="lt-trade-sym" id="lt-trade-sym">—</span>
+            <span class="lt-trade-px mono" id="lt-trade-px"></span>
+            <label class="lt-trade-qty">Qty <input id="lt-qty" type="number" min="0.01" step="any" inputmode="decimal" aria-label="Quantity"></label>
+            <button type="button" class="btn btn-buy" id="lt-buy" onclick="ltTrade('BUY')">Buy</button>
+            <button type="button" class="btn btn-sell" id="lt-sell" onclick="ltTrade('SELL')">Sell / Short</button>
+            <button type="button" class="btn btn-sell" id="lt-close" onclick="ltTrade('CLOSE')" hidden>Close</button>
+            <span class="lt-trade-note" id="lt-trade-note">Every order asks you to confirm. The agent places it and adds its stop, target and trailing stop.</span>
+          </div>
           <div id="ind-legend" class="ind-legend"></div>
 
           <div id="candlestick-chart-container"></div>
@@ -2722,6 +2731,55 @@
       if (document.hidden || !chartSymbol) return;
       if (isCustom(chartSymbol) || effectiveChartTimeframe() === "SEC_1") watchSymbol(chartSymbol);
     }, 20000);
+    // ---- Live Terminal trade bar: Buy / Sell / Close the chart's symbol through the agent
+    // (same confirm dialog and /api/manual_order as the Positions tab)
+    function ltPos(sym) {
+      return (lastPositions || []).find(p => p.symbol === sym && p.state !== "missing_at_broker") || null;
+    }
+    function ltPrice(sym) {
+      if (lastTick && lastTick.symbol === sym && lastTick.price > 0) return { px: lastTick.price, live: true };
+      return chartBars.length && chartBars._symbol === sym ? { px: chartBars[chartBars.length - 1].close, live: false } : { px: null };
+    }
+    function ltTradeSync() {
+      const sym = chartSymbol || activeSymbol;
+      document.getElementById("lt-trade-sym").textContent = sym || "—";
+      const qty = document.getElementById("lt-qty");
+      if (!qty.value) qty.placeholder = String(manualDefaultQty);
+      ["lt-buy", "lt-sell"].forEach(id => { document.getElementById(id).disabled = !sym; });
+      const pos = sym ? ltPos(sym) : null;
+      const close = document.getElementById("lt-close");
+      const canClose = !!pos && !(pos.state === "unmanaged" && holdingsProtected);
+      close.hidden = !canClose;
+      if (canClose) close.textContent = pos.state === "pending_entry" ? "Cancel entry" : `Close ${String(pos.side || "").toLowerCase()} ${pos.quantity}`;
+      const { px } = ltPrice(sym);
+      document.getElementById("lt-trade-px").textContent = px ? fmtPrice(px) : "";
+    }
+    function ltTrade(action) {
+      const sym = chartSymbol || activeSymbol;
+      if (!sym) { showToast("Pick a symbol first"); return; }
+      if (action === "CLOSE") {
+        const pos = ltPos(sym);
+        if (pos) openManualConfirm("CLOSE", null, { pos });
+        return;
+      }
+      const raw = document.getElementById("lt-qty").value.trim();
+      const qty = raw ? Number(raw) : manualDefaultQty;
+      if (!Number.isFinite(qty) || qty <= 0) { showToast("Quantity must be above 0"); return; }
+      const notes = [];
+      const { px, live } = ltPrice(sym);
+      if (px) notes.push(`Last price on the chart ${fmtPrice(px)}${live ? " (live tick)" : ""}.`);
+      if (typeof isCustom === "function" && isCustom(sym))
+        notes.push("This is a custom symbol the agent isn't watching: once filled, it manages it like any position.");
+      if (ltPos(sym)) notes.push(`<span style="color:var(--accent-amber, #f59e0b)">You already have a position in ${esc(sym)}.</span>`);
+      openManualConfirm(action, null, { symbol: sym, qty, notes });
+    }
+    setInterval(() => {
+      if (document.hidden || !document.getElementById("tab-terminal").classList.contains("active")) return;
+      ltTradeSync();
+    }, 1000);
+    setInterval(() => {   // keep positions fresh for the Close button while the Live Terminal is open
+      if (!document.hidden && document.getElementById("tab-terminal").classList.contains("active")) loadPositions();
+    }, 5000);
 
     // ---- Kronos verdict on the chart (same rules as the agent) ----
     let forecastBarTime = null;      // newest candle when the last forecast ran
@@ -3083,7 +3141,7 @@
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || res.statusText);
-        showToast(data.message || "Order queued");
+        showToast(data.message || "Order queued", { kind: "success" });
         closeManualConfirm();
         loadPositions(true);
       } catch (err) {

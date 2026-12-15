@@ -15,6 +15,22 @@ that heading to the new version and date, and tag the commit
 
 ## [Unreleased]
 
+### Added
+- **Buy / Sell / Close from the Live Terminal.** A trade bar under the chart
+  for the symbol on screen: quantity (blank = your default), **Buy**,
+  **Sell / Short**, and **Close** when you hold it (Cancel entry while it's
+  pending). Same confirm dialog and order path as the Positions tab: the
+  agent places it with your order type, then its stop, target and trailing
+  stop. The confirm shows the live price and warns about an existing
+  position or a custom symbol.
+
+### Fixed
+- **A manual order for a broker with no agent running sat in the queue.**
+  Nothing places queued orders but that broker's agent, so an order for
+  e.g. Angel (switched off for trading) never ran - or could fire minutes
+  later at another price once an agent started. The dashboard now refuses it
+  ("No agent is running for ... - nothing was queued").
+
 ### Fixed
 - **Custom symbols on a broker with no agent got no live data.** Live ticks
   come from each broker's agent, and Angel (switched off for trading) has
