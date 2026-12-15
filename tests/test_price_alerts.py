@@ -293,3 +293,89 @@ def test_orchestrator_starts_the_subagent(tmp_path):
     o2.config = {"price_alerts": {"enabled": False}}
     o2._start_price_alerts()
     assert not hasattr(o2, "_alerts")
+
+
+# ---------------------------------------------------------------- brokers with no agent (checked by the dashboard)
+WATCH_CONFIG = """\
+timeframe: "MIN_5"
+brokers:
+  moomoo:
+    enabled: true
+  angel:
+    enabled: false
+"""
+
+
+def test_dashboard_checks_alerts_of_brokers_without_an_agent(tmp_path, monkeypatch):
+    import src.broker_config as bc
+    from src.orchestrator import PHASE_KEY
+    cfg = tmp_path / "config" / "config.yaml"
+    cfg.parent.mkdir()
+    cfg.write_text(WATCH_CONFIG)
+    monkeypatch.setattr(dash, "CONFIG_PATH", cfg)
+    monkeypatch.setattr(bc, "_default_db", lambda name: tmp_path / f"audit_{name}.db")
+    monkeypatch.setattr(dash, "DB_PATH", tmp_path / "audit_moomoo.db")
+    monkeypatch.setattr(dash, "_alert_watch", {})
+    said = []
+    monkeypatch.setattr(dash, "_alert_speaker", SimpleNamespace(say=said.append))
+    sent = []
+    import src.telegram_bot as tb
+    monkeypatch.setattr(tb, "TelegramReporter", lambda: SimpleNamespace(send=sent.append))
+    now = time.time()
+    moo = AuditLog(str(tmp_path / "audit_moomoo.db"))
+    moo.set_kv(PHASE_KEY, {"phase": "active", "ts": now - 30})          # moomoo's agent is running
+    moo.close()
+    AuditLog(str(tmp_path / "audit_angel.db")).close()                    # angel: switched off, no agent
+    for name, sym, lvl in (("moomoo", "US.AAPL", 1), ("angel", "NSE.ASKAUTO", 643)):
+        s = pa.AlertStore(tmp_path / f"audit_{name}.db")
+        s.add(sym, "above", lvl, 5)
+        s.close()
+    asked = []
+
+    def get(name):
+        asked.append(name)
+        return Broker({"NSE.ASKAUTO": 644.2})
+    fired = dash.alert_watch_once(now, get)
+    assert [e["symbol"] for e in fired] == ["NSE.ASKAUTO"] and asked == ["angel"]   # moomoo left to its agent
+    assert said == ["ASKAUTO is above 643, now 644.2."] and "(Angel One)" in sent[0]
+    st = pa.AlertStore(tmp_path / "audit_angel.db")
+    assert st.list()[0]["last_price"] == 644.2 and st.list()[0]["states"]["NSE.ASKAUTO"]["state"] == "fired"
+    st.close()
+    assert dash.alert_watch_once(now + 5, get) == []                     # stays above: quiet
+    spec = dash.spec_for(dash.load_raw_config(), "angel")
+    assert dash.alerts_checked_by(spec, now) == "dashboard"
+    assert dash.alerts_checked_by(dash.spec_for(dash.load_raw_config(), "moomoo"), now) == "agent"
+    moo = AuditLog(str(tmp_path / "audit_moomoo.db"))
+    moo.set_kv(PHASE_KEY, {"phase": "active", "ts": now - 3600})        # moomoo's agent stopped: dashboard takes over
+    moo.close()
+    asked.clear()
+    dash.alert_watch_once(now + 10, get)
+    assert "moomoo" in asked
+
+
+def test_unknown_symbol_is_reported(store):
+    class B:
+        def get_current_price(self, s):
+            raise RuntimeError(f"Unknown Angel instrument {s}")
+    store.add("NSE.ASKAUTO", "above", 643)
+    agent = pa.PriceAlertAgent(store, lambda: B(), store.positions, lambda t, e: None)
+    agent.check(now=1)
+    a = store.list()[0]
+    assert a["last_error"] == "Unknown Angel instrument NSE.ASKAUTO" and a["last_price"] is None and a["last_checked"] == 1
+    pa.PriceAlertAgent(store, lambda: None, store.positions, lambda t, e: None).check(now=2)
+    assert store.list()[0]["last_error"] == "broker not connected"
+    agent.get_broker = lambda: Broker({"NSE.ASKAUTO": 600.0})
+    agent.check(now=3)
+    assert store.list()[0]["last_error"] is None and store.list()[0]["last_price"] == 600.0
+
+
+def test_old_alert_table_gets_the_error_column(tmp_path):
+    import sqlite3
+    db = tmp_path / "old.db"
+    c = sqlite3.connect(db)
+    c.executescript(pa.SCHEMA.replace("    last_error TEXT,                  -- why it couldn't be priced last time (unknown symbol, ...)\n", ""))
+    c.close()
+    s = pa.AlertStore(db)
+    s.add("US.AAPL", "above", 1)
+    assert s.list()[0]["last_error"] is None
+    s.close()

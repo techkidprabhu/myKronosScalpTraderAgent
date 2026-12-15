@@ -7216,7 +7216,7 @@
       const armed = alerts.filter(a => a.enabled && Object.values(a.states || {}).every(s => s.state !== "fired")).length;
       const sp = d.speech || {};
       document.getElementById("pa-sub").textContent =
-        `${alerts.length} alert${alerts.length === 1 ? "" : "s"} · ${armed} armed · speaking ${sp.enabled ? "on " + (d.engine || "no engine found") : "off"}`;
+        `${d.broker_label || ""}: ${alerts.length} alert${alerts.length === 1 ? "" : "s"} · ${armed} armed · checked by ${d.checked_by === "agent" ? "its agent" : "the dashboard (no agent running)"} · speaking ${sp.enabled ? "on " + (d.engine || "no engine found") : "off"}`;
       const dl = document.getElementById("pa-symbols");
       const syms = new Set((d.positions || []).map(p => p.symbol));
       if (activeSymbol) syms.add(activeSymbol);
@@ -7232,7 +7232,8 @@
         const rep = a.cooldown_min > 0 ? `repeats, ≥${a.cooldown_min} min apart` : "once";
         return `<div class="pa-row${a.enabled ? "" : " paused"}">
           <div class="pa-what"><b>${esc(a.text)}</b>${a.note ? ` <span class="cc-muted">“${esc(a.note)}”</span>` : ""}
-            <div class="cc-muted pa-mini">${rep} · last price ${paPx(a.last_price)}${a.last_checked ? " at " + fmtTime(new Date(a.last_checked * 1000), true) : ""}</div></div>
+            <div class="cc-muted pa-mini">${rep} · last price ${paPx(a.last_price)}${a.last_checked ? " at " + fmtTime(new Date(a.last_checked * 1000), true) : " · not checked yet"}</div>
+            ${a.enabled && a.last_error ? `<div class="pa-err">Can't price ${esc(a.symbol)}: ${esc(a.last_error)}</div>` : ""}</div>
           ${chip}
           <div class="pa-acts">
             ${fired.length ? `<button type="button" class="btn btn-sm" onclick="paAct(${a.id},'rearm')">Re-arm</button>` : ""}

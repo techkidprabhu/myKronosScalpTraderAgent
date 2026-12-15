@@ -16,6 +16,18 @@ that heading to the new version and date, and tag the commit
 ## [Unreleased]
 
 ### Fixed
+- **Price alerts on a broker with no agent never fired.** Alerts set while
+  the dashboard shows a broker that is switched off for trading (e.g. Angel
+  One, used only for data) were saved to that broker's database, but no
+  agent runs for it, so nothing checked them. The dashboard now checks
+  alerts for every broker whose agent isn't running, through its own data
+  connection (speech + Telegram as usual); brokers with a running agent are
+  left to it, so nothing fires twice. The card says who checks them.
+- **An alert whose symbol can't be priced failed silently.** The card now
+  shows why (e.g. "Unknown Angel instrument NSE.ASKAUTO" - the NSE symbol is
+  ASKAUTOLTD) and "not checked yet" until the first check.
+
+### Fixed
 - **Piper wasn't found when installed in the virtualenv.** start.sh runs the
   venv's Python without putting venv/bin on PATH, so `piper` (from
   `pip install piper-tts`) was invisible. Speech now also looks next to the
