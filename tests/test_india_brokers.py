@@ -488,6 +488,7 @@ def fresh_pacer(monkeypatch):
     monkeypatch.setattr(mod, "_last_candle", [0.0])
     monkeypatch.setattr(mod, "_candle_cache", {})
     monkeypatch.setattr(mod, "_candle_fetch_locks", {})
+    monkeypatch.setattr(mod, "_bar_hold_seconds", lambda resolution, now=None: 0.0)   # plain 15 s cache here
     return mod, clock, sleeps
 
 
@@ -647,3 +648,44 @@ def test_simultaneous_requests_wait_for_one_download(monkeypatch):
     for t in ts:
         t.join(5)
     assert n["calls"] == 1 and len(out) == 2 and min(out) == 2      # one download served both
+
+
+
+def test_dashboard_holds_history_until_the_candle_closes():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    import src.brokers.angel as mod
+    z = ZoneInfo("Asia/Kolkata")
+
+    def at(h, m, s=10):
+        return datetime(2026, 12, 15, h, m, s, tzinfo=z).timestamp()
+    assert round(mod._bar_hold_seconds("MIN_15", at(10, 44))) == 55          # until the 10:45 close (+5 s)
+    assert round(mod._bar_hold_seconds("MIN_15", at(9, 20))) == 595          # bars start 09:15
+    assert round(mod._bar_hold_seconds("MIN_3", at(10, 44))) == 55
+    assert round(mod._bar_hold_seconds("MIN_15", at(9, 0))) == 895           # before the open: until 09:15
+    assert mod._bar_hold_seconds("MIN_3", at(16, 0)) == 1800                  # after the close
+
+
+def test_cached_candles_follow_live_ticks(fresh_pacer, monkeypatch):
+    mod, clock, sleeps = fresh_pacer
+    from src.brokers.angel import AngelClient
+    monkeypatch.setattr(mod, "CANDLE_CACHE_SECONDS", 15.0)
+    monkeypatch.setattr(mod, "_bar_hold_seconds", lambda resolution, now=None: 900.0)
+    api = FakeSmart()
+    n = {"calls": 0}
+    real = api.getCandleData
+    api.getCandleData = lambda p: (n.__setitem__("calls", n["calls"] + 1), real(p))[1]
+    a = AngelClient(market="NSE", api=api, scrip=SCRIP)
+    base = a.get_historical_bars("NSE.RELIANCE", "MIN_5", 3)
+    last_t, last_close = int(base["time"].iloc[-1]), float(base["close"].iloc[-1])
+    ticks = {}
+    a.live_quotes = lambda: ticks
+    ticks["NSE.RELIANCE"] = {"price": last_close + 50, "ts_ms": last_t + 60_000}
+    df = a.get_historical_bars("NSE.RELIANCE", "MIN_5", 3)
+    assert n["calls"] == 1 and len(df) == 3                                    # still the one download
+    assert df["close"].iloc[-1] == last_close + 50 and df["high"].iloc[-1] >= last_close + 50
+    ticks["NSE.RELIANCE"] = {"price": last_close - 5, "ts_ms": last_t + 5 * 60_000 + 1000}
+    df = a.get_historical_bars("NSE.RELIANCE", "MIN_5", 3)
+    assert len(df) == 4 and int(df["time"].iloc[-1]) == last_t + 5 * 60_000  # the next candle has started
+    assert df["open"].iloc[-1] == df["close"].iloc[-1] == last_close - 5
+    assert n["calls"] == 1
