@@ -472,3 +472,83 @@ def test_angel_unknown_symbol_suggests_close_matches():
     with pytest.raises(BrokerError) as e:
         a._ids("NSE.ZZZZQ")
     assert "did you mean" not in str(e.value)
+
+
+# ---------------------------------------------------------------- one Angel pace per process
+
+@pytest.fixture
+def fresh_pacer(monkeypatch):
+    import src.brokers.angel as mod
+    clock = {"t": 1000.0}
+    sleeps = []
+    monkeypatch.setattr(mod.time, "monotonic", lambda: clock["t"])
+    monkeypatch.setattr(mod.time, "sleep", lambda s: (sleeps.append(round(s, 2)), clock.__setitem__("t", clock["t"] + s)))
+    monkeypatch.setattr(mod, "_recent", mod.deque())
+    monkeypatch.setattr(mod, "_cool_until", 0.0)
+    monkeypatch.setattr(mod, "_last_candle", [0.0])
+    monkeypatch.setattr(mod, "_candle_cache", {})
+    return mod, clock, sleeps
+
+
+def test_all_angel_clients_share_one_rest_budget(fresh_pacer):
+    mod, clock, sleeps = fresh_pacer
+
+    class Api:
+        def __init__(self):
+            self.calls = []
+
+        def ltpData(self, *a):
+            self.calls.append(clock["t"])
+            return {"status": True, "data": {"ltp": 1}}
+
+        def setAccessToken(self, t):
+            return "not paced"
+    a, b = mod._PacedApi(Api()), mod._PacedApi(Api())          # two clients, e.g. Angel + Zerodha's data source
+    for i in range(7):
+        (a if i % 2 else b).ltpData("NSE", "ITC-EQ", "1660")
+    times = sorted(a._api.calls + b._api.calls)
+    assert len(times) == 7
+    assert all(times[i + mod.REST_MAX_PER_SEC] - times[i] >= 1.0 for i in range(len(times) - mod.REST_MAX_PER_SEC))
+    assert a.setAccessToken("x") == "not paced"
+
+
+def test_a_throttle_pauses_every_angel_call(fresh_pacer):
+    mod, clock, sleeps = fresh_pacer
+
+    class Api:
+        def getPosition(self):
+            raise Exception("Couldn't parse the JSON response received from the server: "
+                            "b'Access denied because of exceeding access rate'")
+
+        def ltpData(self, *a):
+            return clock["t"]
+    api = mod._PacedApi(Api())
+    with pytest.raises(Exception, match="access rate"):
+        api.getPosition()
+    t0 = clock["t"]
+    assert api.ltpData() >= t0 + mod.THROTTLE_COOLDOWN                # waited out the cooldown
+
+
+def test_dashboard_shares_one_candle_fetch(fresh_pacer, monkeypatch):
+    mod, clock, sleeps = fresh_pacer
+    from src.brokers.angel import AngelClient
+    api = FakeSmart()
+    n = {"calls": 0}
+    real = api.getCandleData
+
+    def counted(params):
+        n["calls"] += 1
+        return real(params)
+    api.getCandleData = counted
+    a = AngelClient(market="NSE", api=api, scrip=SCRIP)
+    monkeypatch.setattr(mod, "CANDLE_CACHE_SECONDS", 15.0)
+    a.get_historical_bars("NSE.RELIANCE", "MIN_5", 3)
+    a.get_historical_bars("NSE.RELIANCE", "MIN_5", 3)               # chart + forecast: one fetch
+    assert n["calls"] == 1
+    clock["t"] += 16
+    a.get_historical_bars("NSE.RELIANCE", "MIN_5", 3)
+    assert n["calls"] == 2
+    monkeypatch.setattr(mod, "CANDLE_CACHE_SECONDS", 0.0)            # the agent: never cached
+    a.get_historical_bars("NSE.RELIANCE", "MIN_5", 3)
+    a.get_historical_bars("NSE.RELIANCE", "MIN_5", 3)
+    assert n["calls"] == 4

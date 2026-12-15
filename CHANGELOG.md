@@ -16,6 +16,18 @@ that heading to the new version and date, and tag the commit
 ## [Unreleased]
 
 ### Fixed
+- **Angel "Access denied because of exceeding access rate" on the dashboard.**
+  Angel limits the account as a whole, and once tripped refuses everything
+  for a while. The dashboard fires several Angel calls at once on each
+  refresh (chart candles, forecast, Risk Model, quotes, positions, account,
+  price alerts) through two clients (Angel, and Zerodha's data_source:
+  angel), and each client only paced its own candle calls. Now every Angel
+  REST call in a process shares one budget (3 a second), candle requests
+  are spaced across all clients, a throttle reply pauses all Angel calls for
+  3 s, and the dashboard (not the agent) reuses the same candles for 15 s so
+  the chart, forecast and Risk Model share one fetch.
+
+### Fixed
 - **Custom symbols on a broker with no agent got no live data.** Live ticks
   come from each broker's agent, and Angel (switched off for trading) has
   none, so a viewed Angel symbol was never streamed. The dashboard now runs

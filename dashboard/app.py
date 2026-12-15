@@ -2715,6 +2715,9 @@ def kite_token():
                               "on its next reconnect (about 30 s).", **_kite_status()})
 
 
+from src.brokers import angel as _angel_mod  # noqa: E402
+_angel_mod.CANDLE_CACHE_SECONDS = 15.0   # chart, forecast and Risk Model share one Angel candle fetch
+
 AGENT_STALE_SECONDS = 600     # no market-phase heartbeat for this long = that broker's agent isn't running
 
 

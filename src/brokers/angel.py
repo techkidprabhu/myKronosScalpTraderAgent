@@ -38,6 +38,7 @@ import json
 import logging
 import os
 import threading
+from collections import deque
 import time
 from datetime import datetime
 from pathlib import Path
@@ -87,6 +88,71 @@ CANDLE_RETRIES = 3             # extra attempts after a rate-limit style failure
 CANDLE_BACKOFF = 1.0           # first wait; doubles each retry
 
 
+# ---- one pace for every Angel REST call in this process -------------------
+# Angel limits each account, and once tripped refuses everything for a while
+# ("Access denied because of exceeding access rate"). The dashboard fires many
+# small calls at once on a refresh (chart candles, forecast, Risk Model, quotes,
+# positions, account, alerts) through more than one client (Angel itself and
+# Zerodha's data_source: angel), so pacing per client isn't enough: all calls
+# here share one budget, and a throttle pauses them all briefly.
+REST_MAX_PER_SEC = 3              # Angel REST calls per second, all clients in this process
+THROTTLE_COOLDOWN = 3.0           # after Angel says "access rate", everyone waits this long
+CANDLE_CACHE_SECONDS = 0.0        # the dashboard sets this; the agent never caches candles
+_pace_lock = threading.Lock()
+_recent: deque = deque()
+_cool_until = 0.0
+_CANDLE_LOCK = threading.Lock()   # candle requests: one at a time, CANDLE_MIN_INTERVAL apart, all clients
+_last_candle = [0.0]
+_candle_cache: dict = {}
+_candle_cache_lock = threading.Lock()
+NO_PACE = {"setAccessToken", "setRefreshToken", "setFeedToken", "setUserId", "setSessionExpiryHook",
+           "getfeedToken", "getAccessToken", "getUserId", "getrefreshToken"}
+
+
+def _pace() -> None:
+    while True:
+        with _pace_lock:
+            now = time.monotonic()
+            while _recent and now - _recent[0] >= 1.0:
+                _recent.popleft()
+            wait = _cool_until - now
+            if wait <= 0 and len(_recent) < REST_MAX_PER_SEC:
+                _recent.append(now)
+                return
+            if wait <= 0:
+                wait = 1.0 - (now - _recent[0])
+        time.sleep(min(max(wait, 0.02), 1.0))
+
+
+def _note_throttle() -> None:
+    global _cool_until
+    with _pace_lock:
+        _cool_until = max(_cool_until, time.monotonic() + THROTTLE_COOLDOWN)
+
+
+class _PacedApi:
+    """SmartConnect, with every API call taking its turn (_pace) and a
+    rate-limit reply pausing all of this process's Angel calls briefly."""
+
+    def __init__(self, api):
+        self._api = api
+
+    def __getattr__(self, name):
+        attr = getattr(self._api, name)
+        if name.startswith("_") or name in NO_PACE or not callable(attr):
+            return attr
+
+        def call(*args, **kwargs):
+            _pace()
+            try:
+                return attr(*args, **kwargs)
+            except Exception as exc:
+                if "access rate" in str(exc).lower():
+                    _note_throttle()
+                raise
+        return call
+
+
 def _rate_limited(exc: BaseException) -> bool:
     text = str(exc).lower()
     return (isinstance(exc, ValueError)                    # JSONDecodeError: empty / non-JSON reply
@@ -127,7 +193,7 @@ class AngelClient(BrokerClient):
             missing = [k for k in need if not os.environ.get(k)]
             if missing:
                 raise BrokerError(f"Angel credentials missing in .env: {', '.join(missing)}")
-            api = SmartConnect(api_key=os.environ["ANGEL_API_KEY"], timeout=int(connect_timeout or 20))
+            api = _PacedApi(SmartConnect(api_key=os.environ["ANGEL_API_KEY"], timeout=int(connect_timeout or 20)))
             totp = pyotp.TOTP(os.environ["ANGEL_TOTP_SECRET"]).now()
             resp = api.generateSession(os.environ["ANGEL_CLIENT_CODE"], os.environ["ANGEL_MPIN"], totp)
             if not resp or not resp.get("status"):
@@ -375,6 +441,21 @@ class AngelClient(BrokerClient):
     # ---- market data ------------------------------------------------
     def get_historical_bars(self, symbol: str, resolution: str, num_points: int) -> pd.DataFrame:
         ex, ts, token, _ = self._ids(symbol)
+        if CANDLE_CACHE_SECONDS > 0:          # dashboard only: chart + forecast + Risk Model share one fetch
+            key = (id(self.api), ex, token, resolution, int(num_points))
+            with _candle_cache_lock:
+                hit = _candle_cache.get(key)
+            if hit and time.monotonic() - hit[0] < CANDLE_CACHE_SECONDS:
+                return hit[1].copy()
+            df = self._fetch_bars(ex, ts, token, resolution, num_points)
+            with _candle_cache_lock:
+                if len(_candle_cache) > 200:
+                    _candle_cache.clear()
+                _candle_cache[key] = (time.monotonic(), df, self.api)   # holding the api keeps its id unique
+            return df.copy()
+        return self._fetch_bars(ex, ts, token, resolution, num_points)
+
+    def _fetch_bars(self, ex: str, ts: str, token: str, resolution: str, num_points: int) -> pd.DataFrame:
         interval = INTERVAL[resolution]
         end = datetime.now()
         start = end - history_window(resolution, num_points)
@@ -392,19 +473,21 @@ class AngelClient(BrokerClient):
         share the account's limit) and retried when Angel throttles it."""
         wait = CANDLE_BACKOFF
         for attempt in range(CANDLE_RETRIES + 1):
-            with self._candle_lock:
-                gap = CANDLE_MIN_INTERVAL - (time.monotonic() - self._last_candle_at)
+            with _CANDLE_LOCK:
+                gap = CANDLE_MIN_INTERVAL - (time.monotonic() - _last_candle[0])
                 if gap > 0:
                     time.sleep(gap)
                 try:
                     return _data(self.api.getCandleData(params)) or []
                 except Exception as exc:  # noqa: BLE001
+                    if "access rate" in str(exc).lower():
+                        _note_throttle()
                     if attempt == CANDLE_RETRIES or not _rate_limited(exc):
                         raise
                     logger.info("Angel throttled a candle request (%s) - retry %d/%d in %.0fs",
                                 str(exc)[:80], attempt + 1, CANDLE_RETRIES, wait)
                 finally:
-                    self._last_candle_at = time.monotonic()
+                    _last_candle[0] = time.monotonic()
             time.sleep(wait)
             wait *= 2
         return []
