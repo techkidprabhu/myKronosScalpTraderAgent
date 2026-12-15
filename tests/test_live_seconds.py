@@ -86,3 +86,52 @@ def test_live_terminal_has_seconds_and_custom_symbol():
     html = (ROOT / "dashboard" / "templates" / "index.html").read_text()
     assert '<option value="SEC_1">' in html and 'id="sym-custom"' in html
     assert "async function loadSecondsChart" in html and "/api/ticks/watch" in html
+
+
+def test_dashboard_streams_viewed_symbols_for_a_broker_without_an_agent(tmp_path, monkeypatch):
+    """Angel switched off for trading has no agent: the dashboard runs its tick
+    publisher for what's viewed, and stops once the agent runs or nothing is viewed."""
+    import src.broker_config as bc
+    from src.audit_log import AuditLog
+    from src.orchestrator import PHASE_KEY
+    cfg = tmp_path / "config" / "config.yaml"
+    cfg.parent.mkdir()
+    cfg.write_text('timeframe: "MIN_5"\nbrokers:\n  moomoo:\n    enabled: true\n  angel:\n    enabled: false\n')
+    monkeypatch.setattr(dash, "CONFIG_PATH", cfg)
+    monkeypatch.setattr(bc, "_default_db", lambda name: tmp_path / f"audit_{name}.db")
+    monkeypatch.setattr(dash, "DB_PATH", tmp_path / "audit_moomoo.db")
+    for n in ("moomoo", "angel"):
+        AuditLog(str(tmp_path / f"audit_{n}.db")).close()
+    sw, d, w = tmp_path / "sw.json", tmp_path / "live", tmp_path / "watch.json"
+    monkeypatch.setattr(dash, "LIVE_SWITCH_PATH", sw)
+    monkeypatch.setattr(dash, "LIVE_DIR", d)
+    monkeypatch.setattr(dash, "LIVE_WATCH_PATH", w)
+    monkeypatch.setattr(dash, "_dash_publishers", {})
+    b = FakeBroker()
+    b.quotes = {"NSE.ASKAUTOLTD": {"price": 641.85, "ts_ms": int(time.time() * 1000), "at": time.time()}}
+    now = time.time()
+    live_ticks.add_watch("angel", "NSE.ASKAUTOLTD", w, now=now)
+    assert dash.dashboard_ticks_once(now, lambda n: b) == []                    # live ticks switched off
+    live_ticks.write_switch(True, sw)
+    try:
+        assert dash.dashboard_ticks_once(now, lambda n: b) == ["angel"]
+        for _ in range(40):
+            if (d / "angel.json").exists():
+                break
+            time.sleep(0.05)
+        assert b.started and b.started[0] == ["NSE.ASKAUTOLTD"]
+        assert live_ticks.read_quote("NSE.ASKAUTOLTD", d)["quote"]["price"] == 641.85
+        agent = AuditLog(str(tmp_path / "audit_angel.db"))
+        agent.set_kv(PHASE_KEY, {"phase": "active", "ts": time.time()})       # its agent starts: hand over
+        agent.close()
+        assert dash.dashboard_ticks_once(time.time(), lambda n: b) == [] and b.stopped == 1
+    finally:
+        for p in dash._dash_publishers.values():
+            p.stop()
+
+
+def test_watch_says_who_streams(client, monkeypatch):  # noqa: F811
+    c, tmp = client
+    monkeypatch.setattr(dash, "LIVE_WATCH_PATH", tmp / "watch.json")
+    r = c.post("/api/ticks/watch", json={"symbol": "US.PLTR"}, headers=AUTH).get_json()
+    assert r["streamed_by"] == "dashboard" and r["agent_running"] is False

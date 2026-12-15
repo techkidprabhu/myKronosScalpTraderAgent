@@ -2568,7 +2568,7 @@
         const priceSub = document.getElementById("metric-price-sub");
         if (priceSub && shownTf) priceSub.textContent = `Timeframe: ${shownTf}`;
         const upd = document.getElementById("chart-updated");
-        if (upd) upd.textContent = `Updated ${fmtTime(new Date(), true)}`;
+        if (upd) { upd.textContent = `Updated ${fmtTime(new Date(), true)}`; upd.classList.remove("chart-err"); }
 
         document.getElementById("metric-symbol").textContent = symbol;
         if (data.last_close) {
@@ -2630,6 +2630,11 @@
 
       } catch (err) {
         console.error("Failed to load chart data:", err);
+        if (seq === chartRequestSeq) {
+          const upd = document.getElementById("chart-updated");
+          if (upd) { upd.textContent = `Couldn't load ${symbol}: ${String(err.message || err).slice(0, 160)}`; upd.classList.add("chart-err"); }
+          if (typeof isCustom === "function" && isCustom(symbol)) showToast(`${symbol}: ${err.message || err}`, { kind: "error" });
+        }
       }
     }
 

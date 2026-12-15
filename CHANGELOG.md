@@ -15,6 +15,18 @@ that heading to the new version and date, and tag the commit
 
 ## [Unreleased]
 
+### Fixed
+- **Custom symbols on a broker with no agent got no live data.** Live ticks
+  come from each broker's agent, and Angel (switched off for trading) has
+  none, so a viewed Angel symbol was never streamed. The dashboard now runs
+  that broker's tick publisher itself, on its own data connection (Angel's
+  WebSocket), only for the symbols you're viewing and only while no agent
+  runs for it - so its live ticks and 1-second candles work too.
+- **A chart that can't load said nothing.** The Live Terminal now shows the
+  reason (and a toast for custom symbols), and Angel suggests the right
+  symbol: "Unknown Angel instrument NSE.ASKAUTO - did you mean
+  NSE.ASKAUTOLTD?".
+
 ### Added
 - **Live Terminal: 1-second candles.** Candles -> **1 sec (live ticks)**. The
   agent's tick publisher folds every tick into 1-second candles (last 30 min
