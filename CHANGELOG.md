@@ -32,6 +32,33 @@ that heading to the new version and date, and tag the commit
   ("No agent is running for ... - nothing was queued").
 
 ### Fixed
+- **Custom symbols on a broker with no agent got no live data.** Live ticks
+  come from each broker's agent, and Angel (switched off for trading) has
+  none, so a viewed Angel symbol was never streamed. The dashboard now runs
+  that broker's tick publisher itself, on its own data connection (Angel's
+  WebSocket), only for the symbols you're viewing and only while no agent
+  runs for it - so its live ticks and 1-second candles work too.
+- **A chart that can't load said nothing.** The Live Terminal now shows the
+  reason (and a toast for custom symbols), and Angel suggests the right
+  symbol: "Unknown Angel instrument NSE.ASKAUTO - did you mean
+  NSE.ASKAUTOLTD?".
+
+### Added
+- **Live Terminal: 1-second candles.** Candles -> **1 sec (live ticks)**. The
+  agent's tick publisher folds every tick into 1-second candles (last 30 min
+  per symbol) and writes those of the symbols you view to
+  data/live/<broker>.sec.json; the chart loads them and then grows with each
+  tick. Needs the Live ticks switch on. Kronos isn't run on 1-second candles
+  (the badge says so); pick a minute timeframe for its forecast.
+- **Live Terminal: any symbol.** An **Any symbol…** box next to the symbol
+  buttons: candles, overlays and the Kronos forecast for any symbol the
+  broker knows, and - with Live ticks on - the agent streams it too while you
+  view it (data/live_watch.json, renewed by the page, dropped ~3 min after).
+  Custom symbols stay as removable chips and aren't replaced by the status
+  refresh. Display only - never traded. `POST /api/ticks/watch`,
+  `GET /api/ticks/seconds`.
+
+### Fixed
 - **Price alerts on a broker with no agent never fired.** Alerts set while
   the dashboard shows a broker that is switched off for trading (e.g. Angel
   One, used only for data) were saved to that broker's database, but no

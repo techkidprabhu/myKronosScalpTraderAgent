@@ -2495,6 +2495,44 @@ def alert_watch_once(now: float | None = None, get=None) -> list[dict]:
     return fired
 
 
+# Live ticks for symbols viewed on a broker with no agent running (Angel used
+# for data only): the dashboard runs that broker's tick publisher itself, on
+# its own connection, only while something is viewed there. Stopped as soon
+# as that broker's agent runs (it publishes then) or nothing is viewed.
+_dash_publishers: dict = {}
+
+
+def dashboard_ticks_once(now: float | None = None, get=None) -> list[str]:
+    from src import live_ticks
+    now = time.time() if now is None else now
+    get = get or get_broker
+    try:
+        specs = broker_specs(load_raw_config())
+    except ValueError:
+        return sorted(_dash_publishers)
+    on = live_ticks.read_switch(LIVE_SWITCH_PATH)["enabled"]
+    for spec in specs:
+        viewed = live_ticks.watched(spec.name, LIVE_WATCH_PATH, now)
+        pub = _dash_publishers.get(spec.name)
+        want = bool(on and viewed and not _agent_running(_spec_db(spec), now))
+        if want and pub is None:
+            pub = live_ticks.Publisher(spec.name, lambda n=spec.name: get(n),
+                                       switch_path=LIVE_SWITCH_PATH, live_dir=LIVE_DIR)
+            pub.watch_path = LIVE_WATCH_PATH
+            pub.symbols = []                   # only what's viewed
+            pub.start()
+            _dash_publishers[spec.name] = pub
+            logger.info("Live ticks for %s from the dashboard (no agent running): %s", spec.label, viewed)
+        elif not want and pub is not None:
+            pub.stop()
+            try:
+                pub._off(get(spec.name))
+            except Exception:  # noqa: BLE001
+                logger.debug("Stopping dashboard ticks for %s failed", spec.label, exc_info=True)
+            _dash_publishers.pop(spec.name, None)
+    return sorted(_dash_publishers)
+
+
 def start_alert_watcher():
     global _alert_thread
     if _alert_thread and _alert_thread.is_alive():
@@ -2502,10 +2540,11 @@ def start_alert_watcher():
 
     def run():
         while True:
-            try:
-                alert_watch_once()
-            except Exception:  # noqa: BLE001
-                logger.exception("Price alert watcher failed")
+            for job in (alert_watch_once, dashboard_ticks_once):
+                try:
+                    job()
+                except Exception:  # noqa: BLE001
+                    logger.exception("Dashboard background job %s failed", job.__name__)
             time.sleep(ALERT_WATCH_SECONDS)
     _alert_thread = threading.Thread(target=run, name="price-alerts-dashboard", daemon=True)
     _alert_thread.start()
@@ -3310,6 +3349,7 @@ TICK_POLL_SECONDS = 0.25
 TICK_STATUS_SECONDS = 2.0
 LIVE_SWITCH_PATH = None            # None = src.live_ticks defaults (tests point these elsewhere)
 LIVE_DIR = None
+LIVE_WATCH_PATH = None
 
 
 @app.route("/api/live_ticks", methods=["GET", "POST"])
@@ -3369,6 +3409,29 @@ def tick_stream():
 
     return Response(gen(), mimetype="text/event-stream",
                     headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+@app.route("/api/ticks/watch", methods=["POST"])
+def watch_ticks():
+    """Ask the current broker's agent to stream ticks for a symbol it isn't
+    watching (a custom symbol, or the 1-second chart). Display only; renewed
+    by the page every minute while viewed, dropped a few minutes after."""
+    from src import live_ticks
+    sym = _symbol_param(request.get_json(silent=True) or {})
+    spec = current_spec()
+    syms = live_ticks.add_watch(spec.name, sym, LIVE_WATCH_PATH)
+    agent = alerts_checked_by(spec) == "agent"
+    return jsonify({"broker": spec.name, "watched": syms,
+                    "live_ticks": live_ticks.read_switch(LIVE_SWITCH_PATH)["enabled"],
+                    "agent_running": agent, "streamed_by": "agent" if agent else "dashboard"})
+
+
+@app.route("/api/ticks/seconds", methods=["GET"])
+def tick_seconds():
+    """The last ~30 min of 1-second candles the agent built from ticks."""
+    from src import live_ticks
+    sym = _symbol_param(request.args)
+    return jsonify({"symbol": sym, **live_ticks.read_seconds(sym, LIVE_DIR)})
+
 
 def _code_defaults() -> dict:
     """Built-in defaults of sections whose settings live in the code

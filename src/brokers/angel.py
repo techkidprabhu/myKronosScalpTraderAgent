@@ -167,7 +167,10 @@ class AngelClient(BrokerClient):
         self._load_scrip()
         row = self._scrip.get(f"{ex}.{ts}") or self._scrip.get(f"{ex}.{ticker}")
         if not row:
-            raise BrokerError(f"Unknown Angel instrument {symbol}")
+            close = sorted({k.split(".", 1)[1].removesuffix("-EQ") for k in self._scrip
+                            if k.startswith(f"{ex}.{ticker.removesuffix('-EQ')}")}, key=len)[:4]
+            hint = f" - did you mean {', '.join(f'{ex}.{c}' for c in close)}?" if close else ""
+            raise BrokerError(f"Unknown Angel instrument {symbol}{hint}")
         tick = _num(row.get("tick_size"))
         return ex, row["symbol"], str(row["token"]), (tick / 100 if tick else None)   # paise -> rupees
 

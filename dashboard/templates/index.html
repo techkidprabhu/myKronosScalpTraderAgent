@@ -673,6 +673,11 @@
             <div class="symbol-selector" id="symbol-buttons">
               <!-- Dynamically populated -->
             </div>
+            <form class="sym-custom" id="sym-custom" onsubmit="viewCustomSymbol(event)" autocomplete="off"
+                  data-tip="View any symbol the broker knows (US.AAPL, NSE.RELIANCE, an IG epic...). Chart and Kronos forecast; with Live ticks on, the agent streams it while you watch. Display only - never traded." data-tip-name="custom symbol">
+              <input id="sym-custom-in" class="chart-select" maxlength="40" placeholder="Any symbol…" aria-label="View a custom symbol" spellcheck="false">
+              <button type="submit" class="chart-select sym-custom-go">View</button>
+            </form>
           </div>
 
           <!-- Chart view controls: change only what the chart shows, never what the agent trades -->
@@ -680,6 +685,7 @@
             <label>Candles
               <select id="chart-tf" class="chart-select" data-tip="Chart-only timeframe. The agent keeps trading on the timeframe in config.yaml." data-tip-name="chart timeframe">
                 <option value="">Agent setting</option>
+                <option value="SEC_1">1 sec (live ticks)</option>
                 <option value="MIN_1">1 min</option>
                 <option value="MIN_3">3 min</option>
                 <option value="MIN_5">5 min</option>
@@ -2323,11 +2329,12 @@
           symContainer.querySelectorAll(".sym-tab").forEach(btn => {
             btn.addEventListener("click", () => selectSymbol(btn.dataset.symbol));
           });
+          renderCustomChips();
         }
 
-        // Keep the user's pick while it's still active, else show the first.
+        // Keep the user's pick while it's still active (or a custom symbol), else show the first.
         const symbols = data.symbols || [];
-        const wanted = symbols.includes(activeSymbol) ? activeSymbol : symbols[0];
+        const wanted = (symbols.includes(activeSymbol) || isCustom(activeSymbol)) ? activeSymbol : symbols[0];
         if (!wanted) {
           document.getElementById("metric-symbol").textContent = "—";
           document.getElementById("metric-name").textContent = "No active symbols";
@@ -2555,6 +2562,8 @@
       const { forecast = true, fit = false } = opts;
       const seq = ++chartRequestSeq;
       const tf = effectiveChartTimeframe();
+      if (chartInstance) chartInstance.applyOptions({ timeScale: { secondsVisible: tf === "SEC_1" } });
+      if (tf === "SEC_1") return loadSecondsChart(symbol, seq, fit);
       try {
         let url = `/api/bars?symbol=${encodeURIComponent(symbol)}&limit=${chartLimit}`;
         if (tf) url += `&timeframe=${encodeURIComponent(tf)}`;
@@ -2568,7 +2577,7 @@
         const priceSub = document.getElementById("metric-price-sub");
         if (priceSub && shownTf) priceSub.textContent = `Timeframe: ${shownTf}`;
         const upd = document.getElementById("chart-updated");
-        if (upd) upd.textContent = `Updated ${fmtTime(new Date(), true)}`;
+        if (upd) { upd.textContent = `Updated ${fmtTime(new Date(), true)}`; upd.classList.remove("chart-err"); }
 
         document.getElementById("metric-symbol").textContent = symbol;
         if (data.last_close) {
@@ -2630,9 +2639,98 @@
 
       } catch (err) {
         console.error("Failed to load chart data:", err);
+        if (seq === chartRequestSeq) {
+          const upd = document.getElementById("chart-updated");
+          if (upd) { upd.textContent = `Couldn't load ${symbol}: ${String(err.message || err).slice(0, 160)}`; upd.classList.add("chart-err"); }
+          if (typeof isCustom === "function" && isCustom(symbol)) showToast(`${symbol}: ${err.message || err}`, { kind: "error" });
+        }
       }
     }
 
+    // ---- 1-second candles: built by the agent from live ticks (src/live_ticks.py),
+    // the last ~30 min loaded here, then extended by every tick (applyTick).
+    async function loadSecondsChart(symbol, seq, fit) {
+      watchSymbol(symbol);
+      let d = {};
+      try { d = await (await fetch(`/api/ticks/seconds?symbol=${encodeURIComponent(symbol)}`)).json(); } catch (e) { d = {}; }
+      if (seq !== chartRequestSeq) return;
+      const bars = (d.bars || []).slice(-chartLimit * 6);
+      const symbolChanged = chartBars._symbol !== symbol;
+      // keep candles already built from this page's ticks when the server has fewer
+      const mine = !symbolChanged && chartBars._sec ? chartBars : [];
+      const use = bars.length >= mine.length ? bars : mine;
+      chartBars = use.map(b => ({ ...b })); chartBars._symbol = symbol; chartBars._sec = true;
+      if (candleSeries) candleSeries.setData(chartBars);
+      if (volumeSeries) volumeSeries.setData([]);
+      applyOverlays(null);
+      patternMarkers = []; if (symbolChanged) tradeMarkers = [];
+      applyMarkers();
+      if (forecastSeries) { forecastSeries.setData([]); setForecastCone(null, null); }
+      setKronosBadge("purple", "Kronos: runs on 1-min and longer candles",
+                     "Kronos forecasts closed candles of a minute or more; pick a minute timeframe to see its forecast.");
+      document.getElementById("metric-symbol").textContent = symbol;
+      const upd = document.getElementById("chart-updated");
+      const n = (d.bars || []).length;
+      if (upd) upd.textContent = n ? "1-second candles · up to 30 min kept" : "1-second candles · filling from now";
+      const priceSub = document.getElementById("metric-price-sub");
+      if (priceSub) priceSub.textContent = "Timeframe: 1 sec (live ticks)";
+      const note = document.getElementById("chart-tf-note");
+      if (note) note.textContent = liveTicksOn ? "View only - built from live ticks; candles fill while you watch"
+                                               : "Turn on Live ticks to fill 1-second candles";
+      if (chartInstance) {                 // narrow candles pinned to the live edge, not stretched to fit a few seconds
+        chartInstance.timeScale().applyOptions({ barSpacing: 7 });
+        if (fit || symbolChanged) chartInstance.timeScale().scrollToRealTime();
+      }
+    }
+
+    // ---- custom symbols: any symbol the broker knows, viewed on demand ----
+    let customSymbols = (() => { try { return JSON.parse(localStorage.getItem("customSymbols") || "[]"); } catch (e) { return []; } })();
+    function saveCustom() { try { localStorage.setItem("customSymbols", JSON.stringify(customSymbols)); } catch (e) {} }
+    function isCustom(sym) { return customSymbols.includes(sym); }
+    function viewCustomSymbol(ev) {
+      ev.preventDefault();
+      const box = document.getElementById("sym-custom-in");
+      const sym = box.value.trim().toUpperCase().replace(/:/g, ".");
+      if (!/^[A-Z0-9][A-Z0-9.\-_]{0,39}$/.test(sym)) { showToast("That doesn't look like a symbol (letters, digits, . - _).", { kind: "error" }); return; }
+      customSymbols = [sym, ...customSymbols.filter(s => s !== sym)].slice(0, 6);
+      saveCustom(); box.value = "";
+      renderCustomChips();
+      selectSymbol(sym);
+    }
+    function removeCustom(sym, ev) {
+      if (ev) ev.stopPropagation();
+      customSymbols = customSymbols.filter(s => s !== sym); saveCustom();
+      renderCustomChips();
+      if (activeSymbol === sym) { activeSymbol = null; chartSymbol = null; loadStatus && loadStatus(); }
+    }
+    function renderCustomChips() {
+      const box = document.getElementById("symbol-buttons");
+      if (!box) return;
+      box.querySelectorAll(".sym-tab.custom").forEach(b => b.remove());
+      const shown = new Set([...box.querySelectorAll(".sym-tab")].map(b => b.dataset.symbol));
+      for (const sym of customSymbols) {
+        if (shown.has(sym)) continue;
+        const b = document.createElement("button");
+        b.type = "button"; b.className = "sym-tab custom" + (sym === activeSymbol ? " active" : "");
+        b.dataset.symbol = sym; b.title = "Custom symbol - display only";
+        b.innerHTML = `${esc(sym)} <span class="sym-x" role="button" aria-label="Remove ${esc(sym)}">×</span>`;
+        b.addEventListener("click", () => selectSymbol(sym));
+        b.querySelector(".sym-x").addEventListener("click", e => removeCustom(sym, e));
+        box.appendChild(b);
+      }
+    }
+    // a custom symbol (or the 1-second chart) needs the agent to stream it: ask, and renew every minute
+    let watchedAt = {};
+    async function watchSymbol(sym, force) {
+      if (!sym || !liveTicksOn) return;
+      if (!force && Date.now() - (watchedAt[sym] || 0) < 50000) return;
+      watchedAt[sym] = Date.now();
+      try { await fetch("/api/ticks/watch", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ symbol: sym }) }); } catch (e) {}
+    }
+    setInterval(() => {
+      if (document.hidden || !chartSymbol) return;
+      if (isCustom(chartSymbol) || effectiveChartTimeframe() === "SEC_1") watchSymbol(chartSymbol);
+    }, 20000);
     // ---- Live Terminal trade bar: Buy / Sell / Close the chart's symbol through the agent
     // (same confirm dialog and /api/manual_order as the Positions tab)
     function ltPos(sym) {
@@ -2779,10 +2877,14 @@
       document.getElementById("metric-name").textContent =
         (detail && detail.name !== sym ? detail.name : "") + (detail?.has_position ? " • position open" : "");
       document.querySelectorAll(".sym-tab").forEach(tab => {
-        tab.classList.toggle("active", tab.textContent.trim() === sym);
+        tab.classList.toggle("active", (tab.dataset.symbol || tab.textContent.trim()) === sym);
       });
+      if (isCustom(sym)) {
+        document.getElementById("metric-name").textContent = "Custom symbol · view only";
+        watchSymbol(sym, true);
+      }
       lastTick = null;
-      loadChartData(sym);
+      loadChartData(sym, { fit: true });
       if (liveTicksOn && tickSymbol !== sym) startTickStream();
     }
 
@@ -7917,7 +8019,7 @@
     // ---- Live ticks: the agent's latest price per market, pushed about
     // twice a second (/api/ticks). Moves the forming candle between refreshes.
     let liveTicksOn = false, tickSource = null, tickSymbol = null, lastTick = null;
-    const TF_SECONDS = { MIN_1: 60, MIN_3: 180, MIN_5: 300, MIN_15: 900, HOUR_1: 3600, HOUR_4: 14400, DAY: 86400 };
+    const TF_SECONDS = { SEC_1: 1, MIN_1: 60, MIN_3: 180, MIN_5: 300, MIN_15: 900, HOUR_1: 3600, HOUR_4: 14400, DAY: 86400 };
 
     function setLiveState(text, kind) {
       const el = document.getElementById("chart-live-state");
@@ -7983,6 +8085,7 @@
       if (!activeSymbol) { setLiveState("pick a market", "warn"); return; }
       if (!window.EventSource) { setLiveState("browser can't stream", "warn"); return; }
       tickSymbol = activeSymbol;
+      if (isCustom(activeSymbol) || effectiveChartTimeframe() === "SEC_1") watchSymbol(activeSymbol, true);
       setLiveState("connecting…");
       tickSource = new EventSource(`/api/ticks?symbol=${encodeURIComponent(activeSymbol)}`);
       tickSource.addEventListener("tick", ev => {
@@ -8078,7 +8181,15 @@
           mp.classList.add(t.price > prev ? "tick-up" : "tick-down");
         }
       }
-      if (!candleSeries || !chartBars.length) return;
+      if (!candleSeries) return;
+      if (!chartBars.length) {
+        if (effectiveChartTimeframe() !== "SEC_1") return;
+        const sec = Math.floor((t.ts_ms || Date.now()) / 1000);
+        chartBars = [{ time: sec, open: t.price, high: t.price, low: t.price, close: t.price }];
+        chartBars._symbol = chartSymbol; chartBars._sec = true;
+        candleSeries.setData(chartBars);
+        return;
+      }
       const b = tickIntoBars(chartBars, t, TF_SECONDS[effectiveChartTimeframe()] || 0);
       const bar = { time: b.time, open: b.open, high: b.high, low: b.low, close: b.close };
       try { candleSeries.update(bar); } catch (e) { /* out-of-order bar: the next refresh redraws */ }
