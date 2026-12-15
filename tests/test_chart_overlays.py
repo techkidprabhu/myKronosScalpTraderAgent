@@ -109,3 +109,22 @@ def test_overlay_failure_keeps_candles(client, monkeypatch):
     monkeypatch.setattr(dash, "_chart_overlays", boom)
     data = _bars(client, limit=40, timeframe="MIN_5")
     assert len(data["bars"]) == 40 and data["overlays"] is None
+
+
+
+def test_bars_say_where_the_candles_came_from(client, monkeypatch):
+    assert _bars(client, limit=30, timeframe="MIN_5").get("source") is None     # a plain broker frame
+
+    class Yahooish(BarsBroker):
+        def get_historical_bars(self, symbol, timeframe, n):
+            df = super().get_historical_bars(symbol, timeframe, n)
+            df.attrs["source"] = "yahoo"
+            return df
+    broker = Yahooish()
+    monkeypatch.setattr(dash, "get_broker", lambda *a, **k: broker)
+    assert _bars(client, limit=30, timeframe="MIN_5")["source"] == "yahoo"
+
+
+def test_dashboard_wires_yahoo_as_angels_display_fallback():
+    from src import yahoo_bars
+    assert dash._angel_mod.FALLBACK_BARS is yahoo_bars.get_bars

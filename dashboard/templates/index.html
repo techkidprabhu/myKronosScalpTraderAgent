@@ -2577,7 +2577,11 @@
         const priceSub = document.getElementById("metric-price-sub");
         if (priceSub && shownTf) priceSub.textContent = `Timeframe: ${shownTf}`;
         const upd = document.getElementById("chart-updated");
-        if (upd) { upd.textContent = `Updated ${fmtTime(new Date(), true)}`; upd.classList.remove("chart-err"); }
+        if (upd) {
+          upd.textContent = `Updated ${fmtTime(new Date(), true)}` +
+            (data.source === "yahoo" ? " · candles from Yahoo Finance (Angel is refusing history; display only)" : "");
+          upd.classList.remove("chart-err");
+        }
 
         document.getElementById("metric-symbol").textContent = symbol;
         if (data.last_close) {
