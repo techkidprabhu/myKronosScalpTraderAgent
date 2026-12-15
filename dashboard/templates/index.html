@@ -286,6 +286,56 @@
         </div>
       </section>
 
+      <section class="cc-card pa-card" id="pa-card" aria-labelledby="pa-h">
+        <div class="cc-card-head">
+          <h2 id="pa-h">Price alerts</h2>
+          <span class="cc-muted" id="pa-sub">Loading…</span>
+        </div>
+        <form class="pa-form" id="pa-form" onsubmit="paAdd(event)" autocomplete="off">
+          <label class="pa-f"><span>Symbol</span>
+            <input id="pa-symbol" class="form-control" list="pa-symbols" maxlength="64" required placeholder="US.AAPL or * for all positions"></label>
+          <datalist id="pa-symbols"></datalist>
+          <label class="pa-f"><span>When</span>
+            <select id="pa-kind" class="form-control" onchange="paKind()">
+              <option value="above">price goes above</option>
+              <option value="below">price goes below</option>
+              <option value="near_stop">position nears its stop</option>
+              <option value="near_target">position nears its target</option>
+            </select></label>
+          <label class="pa-f pa-num"><span id="pa-level-l">Price</span>
+            <input id="pa-level" class="form-control" type="number" step="any" min="0" required></label>
+          <label class="pa-f"><span>Repeat</span>
+            <select id="pa-cool" class="form-control" title="After it fires, the alert speaks again when price crosses back and fires again - at most this often">
+              <option value="0">once</option><option value="5">every 5 min at most</option>
+              <option value="15" selected>every 15 min at most</option><option value="30">every 30 min at most</option>
+              <option value="60">every hour at most</option></select></label>
+          <label class="pa-f pa-note"><span>Note (spoken too)</span>
+            <input id="pa-note" class="form-control" maxlength="120" placeholder="optional"></label>
+          <button type="submit" class="btn btn-primary pa-add">Add alert</button>
+        </form>
+        <div class="pa-list" id="pa-list"></div>
+        <div class="pa-speech">
+          <div class="pa-sp-row">
+            <label class="pa-toggle"><input type="checkbox" id="pa-sp-on" onchange="paSpeech({enabled: this.checked})">
+              Speak on the agent's computer</label>
+            <select id="pa-sp-engine" class="form-control" aria-label="Voice engine" onchange="paSpeech({engine: this.value})">
+              <option value="auto">auto voice</option><option value="piper">Piper</option><option value="espeak">espeak-ng</option>
+              <option value="spd-say">speech-dispatcher</option><option value="say">macOS say</option></select>
+            <label class="pa-mini">Volume <input type="range" id="pa-sp-vol" min="10" max="100" step="10" onchange="paSpeech({volume: +this.value})"></label>
+            <label class="pa-mini">Quiet <input type="time" id="pa-sp-qf" onchange="paSpeech({quiet_from: this.value})"> –
+              <input type="time" id="pa-sp-qt" onchange="paSpeech({quiet_to: this.value})"></label>
+            <button type="button" class="btn btn-sm" onclick="paTest()">Test voice</button>
+          </div>
+          <div class="pa-sp-note" id="pa-sp-note"></div>
+          <div class="pa-sp-row">
+            <label class="pa-toggle"><input type="checkbox" id="pa-br-on" onchange="paBrowser(this.checked)">
+              Also speak in this browser</label>
+            <span class="cc-muted pa-mini">This device reads out alerts from every broker while this tab is open.</span>
+          </div>
+        </div>
+        <div class="pa-events" id="pa-events"></div>
+      </section>
+
       <section class="cc-card ar-card" id="ar-card" aria-labelledby="ar-h">
         <div class="tm-row">
           <div class="tm-title">
@@ -7138,6 +7188,117 @@
         </div>`;
       }).join("");
     }
+    // ---- Price alerts + speech (src/price_alerts.py, src/speech.py) ----
+    const PA_STATE = { armed: "armed", fired: "fired" };
+    let paData = null;
+    function paKind() {
+      const near = document.getElementById("pa-kind").value.startsWith("near_");
+      document.getElementById("pa-level-l").textContent = near ? "Within %" : "Price";
+      const lv = document.getElementById("pa-level");
+      lv.max = near ? 50 : ""; lv.placeholder = near ? "0.5" : "";
+    }
+    function paPx(v) { return v == null ? "–" : Number(v).toLocaleString(undefined, { maximumFractionDigits: Math.abs(v) < 10 ? 5 : 2 }); }
+    async function paCall(url, body) {
+      const r = await fetch(url, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) { showToast(j.error || j.info || "Price alerts: request failed", { kind: "error" }); return null; }
+      return j;
+    }
+    async function paLoad() { const j = await paCall("/api/alerts"); if (j) paRender(j); }
+    function paRender(d) {
+      paData = d;
+      const alerts = d.alerts || [];
+      const armed = alerts.filter(a => a.enabled && Object.values(a.states || {}).every(s => s.state !== "fired")).length;
+      const sp = d.speech || {};
+      document.getElementById("pa-sub").textContent =
+        `${alerts.length} alert${alerts.length === 1 ? "" : "s"} · ${armed} armed · speaking ${sp.enabled ? "on " + (d.engine || "no engine found") : "off"}`;
+      const dl = document.getElementById("pa-symbols");
+      const syms = new Set((d.positions || []).map(p => p.symbol));
+      if (activeSymbol) syms.add(activeSymbol);
+      dl.innerHTML = [...syms].map(s => `<option value="${esc(s)}">`).join("") + `<option value="*">every open position (near stop / target)</option>`;
+      const sym = document.getElementById("pa-symbol");
+      if (!sym.value && activeSymbol) sym.value = activeSymbol;
+      document.getElementById("pa-list").innerHTML = alerts.length ? alerts.map(a => {
+        const st = Object.entries(a.states || {});
+        const fired = st.filter(([, v]) => v.state === "fired");
+        const chip = !a.enabled ? `<span class="pa-chip off">paused</span>`
+          : fired.length ? `<span class="pa-chip fired" title="${a.cooldown_min > 0 ? `Speaks again after price crosses back, at most every ${a.cooldown_min} min` : "Fired - re-arm to hear it again"}">fired ${fmtTime(new Date(fired[0][1].fired_ts * 1000))}${a.cooldown_min > 0 ? " · re-arms on cross back" : ""}</span>`
+          : `<span class="pa-chip armed">armed</span>`;
+        const rep = a.cooldown_min > 0 ? `repeats, ≥${a.cooldown_min} min apart` : "once";
+        return `<div class="pa-row${a.enabled ? "" : " paused"}">
+          <div class="pa-what"><b>${esc(a.text)}</b>${a.note ? ` <span class="cc-muted">“${esc(a.note)}”</span>` : ""}
+            <div class="cc-muted pa-mini">${rep} · last price ${paPx(a.last_price)}${a.last_checked ? " at " + fmtTime(new Date(a.last_checked * 1000), true) : ""}</div></div>
+          ${chip}
+          <div class="pa-acts">
+            ${fired.length ? `<button type="button" class="btn btn-sm" onclick="paAct(${a.id},'rearm')">Re-arm</button>` : ""}
+            <button type="button" class="btn btn-sm" onclick="paAct(${a.id},'${a.enabled ? "pause" : "resume"}')">${a.enabled ? "Pause" : "Resume"}</button>
+            <button type="button" class="btn btn-sm pa-del" onclick="paAct(${a.id},'delete')" aria-label="Delete alert">Delete</button>
+          </div></div>`;
+      }).join("") : `<div class="cc-muted pa-empty">No alerts yet. Add one above - for example US.AAPL above 245, or * near stop within 0.3%.</div>`;
+      document.getElementById("pa-sp-on").checked = !!sp.enabled;
+      document.getElementById("pa-sp-engine").value = sp.engine || "auto";
+      document.getElementById("pa-sp-vol").value = sp.volume ?? 100;
+      document.getElementById("pa-sp-qf").value = sp.quiet_from || "";
+      document.getElementById("pa-sp-qt").value = sp.quiet_to || "";
+      const eng = d.engines || {};
+      const found = Object.keys(eng).filter(k => eng[k]);
+      const note = document.getElementById("pa-sp-note");
+      note.className = "pa-sp-note" + (d.engine ? "" : " warn");
+      note.textContent = d.engine
+        ? `Voice: ${d.engine}${found.length > 1 ? ` (also installed: ${found.filter(k => k !== d.engine).join(", ")})` : ""}.${sp.quiet_from && sp.quiet_to ? ` Quiet ${sp.quiet_from}–${sp.quiet_to}.` : ""}`
+        : "No voice engine found on the agent's computer. Install one: sudo apt install espeak-ng (or piper-tts with a voice model for a natural voice).";
+      document.getElementById("pa-events").innerHTML = (d.events || []).length
+        ? `<div class="pa-ev-h">Recent alerts</div>` + d.events.slice(0, 6).map(e =>
+            `<div class="pa-ev"><span class="mono">${fmtTime(new Date(e.ts * 1000), true)}</span> ${esc(e.text)}</div>`).join("") : "";
+    }
+    async function paAdd(ev) {
+      ev.preventDefault();
+      const body = { symbol: document.getElementById("pa-symbol").value.trim(), kind: document.getElementById("pa-kind").value,
+                     level: parseFloat(document.getElementById("pa-level").value), cooldown_min: +document.getElementById("pa-cool").value,
+                     note: document.getElementById("pa-note").value.trim() };
+      const j = await paCall("/api/alerts", body);
+      if (j) { paRender(j); document.getElementById("pa-level").value = ""; document.getElementById("pa-note").value = "";
+               showToast(`Alert added: ${j.alerts.find(a => a.id === j.id)?.text || ""}`, { kind: "success" }); }
+    }
+    async function paAct(id, action) {
+      if (action === "delete" && !confirm("Delete this alert?")) return;
+      const j = await paCall(`/api/alerts/${id}`, { action }); if (j) paRender(j);
+    }
+    async function paSpeech(change) {
+      const j = await paCall("/api/speech", change);
+      if (j && paData) paRender({ ...paData, ...j });
+    }
+    async function paTest() {
+      showToast("Speaking a test line on the agent's computer…", { kind: "info" });
+      const j = await paCall("/api/speech/test", {});
+      if (j) showToast(`Voice test played (${j.info})`, { kind: "success" });
+      if (document.getElementById("pa-br-on").checked) paSay("Price alerts are working in this browser.");
+    }
+    // speaking in the browser: every broker's alerts while this tab is open
+    let paSince = Date.now() / 1000, paBrowserOn = false;
+    function paSay(text) {
+      if (!("speechSynthesis" in window)) return;
+      const u = new SpeechSynthesisUtterance(text);
+      u.rate = 1.0; window.speechSynthesis.speak(u);
+    }
+    function paBrowser(on) {
+      paBrowserOn = !!on && "speechSynthesis" in window;
+      try { localStorage.setItem("paBrowserSpeech", paBrowserOn ? "1" : "0"); } catch (e) {}
+      if (on && !("speechSynthesis" in window)) showToast("This browser can't speak (no speech synthesis).", { kind: "error" });
+      else if (on) paSay("Alerts will be spoken in this browser.");      // the click unlocks audio
+    }
+    async function paPollEvents() {
+      if (!paBrowserOn) return;
+      let j; try { j = await (await fetch(`/api/alerts/events?since_ts=${paSince}`)).json(); } catch (e) { return; }
+      for (const e of j.events || []) { paSince = Math.max(paSince, e.ts); paSay(e.text); }
+      if ((j.events || []).length) paLoad();
+    }
+    try { if (localStorage.getItem("paBrowserSpeech") === "1") { document.getElementById("pa-br-on").checked = true; paBrowserOn = "speechSynthesis" in window; } } catch (e) {}
+    paKind();
+    paLoad();
+    setInterval(() => { if (!document.hidden) paLoad(); }, 15000);
+    setInterval(paPollEvents, 4000);
+
     // Zerodha daily login - same flow as kite_login.py (and AiTradecall's dashboard)
     let kiteOpenedByUser = false;
     function kiteState(k) {
