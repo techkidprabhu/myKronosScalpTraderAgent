@@ -487,6 +487,7 @@ def fresh_pacer(monkeypatch):
     monkeypatch.setattr(mod, "_cool_until", 0.0)
     monkeypatch.setattr(mod, "_last_candle", [0.0])
     monkeypatch.setattr(mod, "_candle_cache", {})
+    monkeypatch.setattr(mod, "_candle_fetch_locks", {})
     return mod, clock, sleeps
 
 
@@ -585,3 +586,64 @@ def test_candle_breaker_stops_knocking_while_angel_blocks_history(fresh_pacer, m
     assert len(a.get_historical_bars("NSE.RELIANCE", "MIN_5", 3)) == 3
     assert mod._candle_block["next"] == mod.CANDLE_BLOCK_FIRST            # healthy: reset
     assert not mod.candle_block_status()["blocked"]
+
+
+def test_chart_and_forecast_share_one_download_whatever_their_size(fresh_pacer, monkeypatch):
+    """The chart asks for 400 candles, the forecast for 101, at the same moment:
+    one Angel request (the bigger), and the smaller is cut from it."""
+    import threading
+    mod, clock, sleeps = fresh_pacer
+    from src.brokers.angel import AngelClient
+    monkeypatch.setattr(mod, "CANDLE_CACHE_SECONDS", 15.0)
+    api = FakeSmart()
+    real = api.getCandleData
+    asked = []
+
+    def candles(params):
+        asked.append(params["interval"])
+        return real(params)
+    api.getCandleData = candles
+    a = AngelClient(market="NSE", api=api, scrip=SCRIP)
+    big = a.get_historical_bars("NSE.RELIANCE", "MIN_5", 6)
+    small = a.get_historical_bars("NSE.RELIANCE", "MIN_5", 2)
+    assert len(asked) == 1 and len(small) == 2
+    assert small.reset_index(drop=True).equals(big.tail(2).reset_index(drop=True))
+    a.get_historical_bars("NSE.RELIANCE", "MIN_15", 2)                   # another timeframe: its own download
+    assert len(asked) == 2
+    a.get_historical_bars("NSE.RELIANCE", "MIN_5", 8)                    # bigger than cached: fetched again
+    assert len(asked) == 3
+    a.get_historical_bars("NSE.RELIANCE", "MIN_5", 7)
+    assert len(asked) == 3
+
+
+def test_simultaneous_requests_wait_for_one_download(monkeypatch):
+    import threading
+    import src.brokers.angel as mod
+    from src.brokers.angel import AngelClient
+    monkeypatch.setattr(mod, "CANDLE_CACHE_SECONDS", 15.0)
+    monkeypatch.setattr(mod, "CANDLE_MIN_INTERVAL", 0)
+    monkeypatch.setattr(mod, "_candle_cache", {})
+    monkeypatch.setattr(mod, "_candle_fetch_locks", {})
+    monkeypatch.setattr(mod, "_candle_block", {"until": 0.0, "next": mod.CANDLE_BLOCK_FIRST, "wall_until": 0.0})
+    monkeypatch.setattr(mod, "_last_candle", [0.0])
+    api = FakeSmart()
+    real = api.getCandleData
+    gate, n = threading.Event(), {"calls": 0}
+
+    def slow(params):
+        n["calls"] += 1
+        gate.wait(2)
+        return real(params)
+    api.getCandleData = slow
+    a = AngelClient(market="NSE", api=api, scrip=SCRIP)
+    out = []
+    ts = [threading.Thread(target=lambda k=k: out.append(len(a.get_historical_bars("NSE.ITC", "MIN_5", k))))
+          for k in (5, 2)]
+    for t in ts:
+        t.start()
+    import time as _t
+    _t.sleep(0.2)
+    gate.set()
+    for t in ts:
+        t.join(5)
+    assert n["calls"] == 1 and len(out) == 2 and min(out) == 2      # one download served both
