@@ -22,6 +22,7 @@ sleeps, checking positions at a slow cadence. It also watches the OpenD
 connection (bounded connect, health ping, automatic reconnect) and
 reports broker positions the agent doesn't manage.
 """
+import html
 import logging
 import os
 import threading
@@ -2478,6 +2479,37 @@ class Orchestrator:
         except Exception:  # noqa: BLE001
             logger.exception("Could not start the live ticks publisher")
 
+    def _start_price_alerts(self):
+        """Price alerts set on the dashboard (src/price_alerts.py), checked in
+        their own thread, spoken by the speech subagent (src/speech.py) and
+        sent to Telegram. Idle while there are no alerts; never trades."""
+        cfg = self.config.get("price_alerts", {}) or {}
+        if cfg.get("enabled", True) is False:
+            return
+        try:
+            from src import price_alerts, speech
+            store = price_alerts.AlertStore(self.audit_log.db_path)
+            self._speaker = speech.Speaker()
+            label = self._label
+
+            def fire(text, event):
+                logger.info("Price alert (%s): %s", self.broker_name, text)
+                self._speaker.say(text)
+                if cfg.get("telegram", True):
+                    self.reporter.send(f"🔔 <b>Price alert</b> ({html.escape(label)}): {html.escape(text)}")
+
+            def live_quote(symbol):
+                q = (self.broker.live_quotes() or {}).get(symbol) if self.broker is not None else None
+                return (q or {}).get("price")
+            default_poll = 15 if self.adapter == "ig" else 5          # IG: spare its request allowance
+            self._alerts = price_alerts.PriceAlertAgent(
+                store, lambda: self.broker, store.positions, fire,
+                poll_seconds=float(cfg.get("poll_seconds") or default_poll), live_quote=live_quote)
+            self._alerts.start()
+            logger.info("Price alerts subagent started (every %ss)", self._alerts.poll_seconds)
+        except Exception:  # noqa: BLE001
+            logger.exception("Could not start the price alerts subagent")
+
     def run_forever(self):
         interval = self.config.get("polling_interval_seconds", 60)
         monitor_interval = self.config.get("trailing_stop", {}).get("check_interval_seconds", 20)
@@ -2485,6 +2517,7 @@ class Orchestrator:
                     interval, monitor_interval, self.follow_market)
         state: dict = {}
         self._start_live_ticks()
+        self._start_price_alerts()
         while True:
             try:
                 self.run_cycle(state)

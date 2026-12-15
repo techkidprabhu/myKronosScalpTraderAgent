@@ -432,6 +432,15 @@ scalp:
 # and a bull/bear read with reasons, on the Command Center. ANALYSIS ONLY: no
 # option orders, and trading doesn't use it. Reads through Angel One or
 # Zerodha (their login in .env; the broker can stay off for trading).
+# Price alerts you set on the dashboard (Command Center -> Price alerts). A small
+# thread in each broker's agent checks them; when one fires it goes to Telegram
+# and, if switched on in that card, is spoken on this computer (data/speech.json).
+# Idle while you have no alerts. Never places an order.
+price_alerts:
+  enabled: true
+  telegram: true
+  # poll_seconds: 5          # default 5 (IG: 15, to spare its request allowance)
+
 options_view:
   enabled: false
   broker: angel           # angel | zerodha

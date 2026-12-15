@@ -16,6 +16,25 @@ that heading to the new version and date, and tag the commit
 ## [Unreleased]
 
 ### Added
+- **Price alerts with spoken announcements** (Command Center -> Price
+  alerts). Set alerts from the dashboard - price above / below, or an open
+  position within X % of its stop or target (`*` = every open position) -
+  with a note and a repeat setting: once, or again after price crosses back,
+  at most every 5 / 15 / 30 / 60 min. Pause, resume, re-arm, delete.
+  - **Alert subagent** (src/price_alerts.py): a thread in each broker's agent
+    checks them every 5 s (IG 15 s), using the live stream, then live ticks,
+    then one snapshot call. A fired alert is logged, sent to Telegram and
+    spoken. Alerts live in each broker's own database. Never places orders.
+  - **Speech subagent** (src/speech.py): offline voice on the agent's
+    computer - Piper (natural; set a voice model) or espeak-ng /
+    speech-dispatcher / macOS say. Queued, one voice at a time across all
+    broker agents (file lock), with volume and quiet hours. Switched on/off
+    from the card (data/speech.json), no restart; **Test voice** button.
+  - **Also speak in this browser**: the dashboard reads out every broker's
+    alerts on whatever device has it open (phone, laptop).
+  - `price_alerts:` in config.yaml (`enabled`, `telegram`, `poll_seconds`).
+    Speech is off until you switch it on.
+
 - **Zerodha daily login from the dashboard** (as in AiTradecall): Command
   Center -> Broker connections -> Zerodha -> **Log in**. Open the Kite login,
   paste the redirect URL back, Connect. Saves data/kite_access_token (0600),

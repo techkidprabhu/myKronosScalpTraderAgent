@@ -2397,6 +2397,123 @@ def _env_sandbox(adapter: str) -> bool | None:
     return None
 
 
+# ---- Price alerts + speech (src/price_alerts.py, src/speech.py) ------------------------
+from src import price_alerts as _pa  # noqa: E402
+from src import speech as _speech  # noqa: E402
+
+SPEECH_SETTINGS: Path | None = None          # tests point this elsewhere
+_speech_test_lock = threading.Lock()
+
+
+def _alert_store(path: Path | None = None) -> "_pa.AlertStore":
+    return _pa.AlertStore(path or _db_path())
+
+
+def _alerts_payload(store) -> dict:
+    s = _speech.read_settings(SPEECH_SETTINGS)
+    try:
+        positions = [{"symbol": p["symbol"], "direction": p["direction"], "stop": p["current_stop"],
+                      "target": p["target"], "entry": p["entry_price"]} for p in store.positions()]
+    except Exception:  # noqa: BLE001
+        positions = []
+    return {"alerts": store.list(), "events": store.events(0, 20), "positions": positions,
+            "speech": s, "engines": _speech.available_engines(s), "engine": _speech.pick_engine(s),
+            "kinds": list(_pa.KINDS)}
+
+
+@app.route("/api/alerts", methods=["GET"])
+def get_alerts():
+    store = _alert_store()
+    try:
+        return jsonify(_alerts_payload(store))
+    finally:
+        store.close()
+
+
+@app.route("/api/alerts", methods=["POST"])
+def add_alert():
+    body = request.get_json(silent=True) or {}
+    symbol = str(body.get("symbol") or "").strip().upper()
+    if symbol != _pa.ALL_POSITIONS and not re.fullmatch(r"[A-Z0-9][A-Z0-9.\-_:&]{0,63}", symbol):
+        raise BadRequest("Symbol looks wrong (letters, digits, . - _ : & only)")
+    store = _alert_store()
+    try:
+        try:
+            aid = store.add(symbol, str(body.get("kind") or ""), body.get("level"),
+                            body.get("cooldown_min", 15), str(body.get("note") or "")[:120])
+        except (TypeError, ValueError) as exc:
+            raise BadRequest(str(exc)) from None
+        return jsonify({"id": aid, **_alerts_payload(store)})
+    finally:
+        store.close()
+
+
+@app.route("/api/alerts/<int:alert_id>", methods=["POST"])
+def change_alert(alert_id: int):
+    action = str((request.get_json(silent=True) or {}).get("action") or "")
+    store = _alert_store()
+    try:
+        ok = {"delete": lambda: store.delete(alert_id), "pause": lambda: store.set_enabled(alert_id, False),
+              "resume": lambda: store.set_enabled(alert_id, True), "rearm": lambda: store.rearm(alert_id)
+              }.get(action, lambda: None)()
+        if ok is None:
+            raise BadRequest("action must be delete, pause, resume or rearm")
+        if not ok:
+            return jsonify({"error": "No such alert"}), 404
+        return jsonify(_alerts_payload(store))
+    finally:
+        store.close()
+
+
+@app.route("/api/alerts/events", methods=["GET"])
+def alert_events():
+    """Alerts fired since `since_ts`, across every broker's database - the
+    browser speaks these when 'Speak in this browser' is on."""
+    try:
+        since = float(request.args.get("since_ts") or 0)
+    except ValueError:
+        raise BadRequest("since_ts must be a number") from None
+    out = []
+    for spec in broker_specs(load_raw_config()):
+        path = DB_PATH if spec.db_path == ROOT_DIR / "data" / "audit.db" else spec.db_path
+        if not Path(path).exists():
+            continue
+        try:
+            conn = sqlite3.connect(str(path))
+            rows = conn.execute("SELECT id, ts, symbol, kind, price, text FROM alert_events WHERE ts > ? "
+                                "ORDER BY ts LIMIT 50", (since,)).fetchall()
+            conn.close()
+        except sqlite3.Error:
+            continue                                  # no alerts table yet
+        out += [{"broker": spec.name, "label": spec.label, "id": r[0], "ts": r[1], "symbol": r[2],
+                 "kind": r[3], "price": r[4], "text": r[5]} for r in rows]
+    out.sort(key=lambda e: e["ts"])
+    return jsonify({"events": out, "now": time.time()})
+
+
+@app.route("/api/speech", methods=["POST"])
+def set_speech():
+    try:
+        s = _speech.write_settings(request.get_json(silent=True) or {}, SPEECH_SETTINGS)
+    except ValueError as exc:
+        raise BadRequest(str(exc)) from None
+    return jsonify({"speech": s, "engines": _speech.available_engines(s), "engine": _speech.pick_engine(s)})
+
+
+@app.route("/api/speech/test", methods=["POST"])
+def test_speech():
+    """Say a test line on this computer now, with the current settings
+    (even while speech is switched off, so you can try it first)."""
+    s = _speech.read_settings(SPEECH_SETTINGS)
+    if not _speech_test_lock.acquire(blocking=False):
+        return jsonify({"ok": False, "info": "already speaking"}), 409
+    try:
+        ok, info = _speech.speak_now("Price alerts are working. Apple is above 245, now 245 point 3.", s)
+    finally:
+        _speech_test_lock.release()
+    return jsonify({"ok": ok, "info": info}), (200 if ok else 400)
+
+
 # ---- Zerodha daily login (same flow as kite_login.py / AiTradecall's dashboard) --------
 KITE_TOKEN_FILE = ROOT_DIR / "data" / "kite_access_token"
 IST_TZ = timezone(timedelta(hours=5, minutes=30))
