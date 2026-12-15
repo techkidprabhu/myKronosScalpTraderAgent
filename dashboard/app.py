@@ -3304,6 +3304,7 @@ TICK_POLL_SECONDS = 0.25
 TICK_STATUS_SECONDS = 2.0
 LIVE_SWITCH_PATH = None            # None = src.live_ticks defaults (tests point these elsewhere)
 LIVE_DIR = None
+LIVE_WATCH_PATH = None
 
 
 @app.route("/api/live_ticks", methods=["GET", "POST"])
@@ -3363,6 +3364,28 @@ def tick_stream():
 
     return Response(gen(), mimetype="text/event-stream",
                     headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+@app.route("/api/ticks/watch", methods=["POST"])
+def watch_ticks():
+    """Ask the current broker's agent to stream ticks for a symbol it isn't
+    watching (a custom symbol, or the 1-second chart). Display only; renewed
+    by the page every minute while viewed, dropped a few minutes after."""
+    from src import live_ticks
+    sym = _symbol_param(request.get_json(silent=True) or {})
+    spec = current_spec()
+    syms = live_ticks.add_watch(spec.name, sym, LIVE_WATCH_PATH)
+    return jsonify({"broker": spec.name, "watched": syms,
+                    "live_ticks": live_ticks.read_switch(LIVE_SWITCH_PATH)["enabled"],
+                    "agent_running": alerts_checked_by(spec) == "agent"})
+
+
+@app.route("/api/ticks/seconds", methods=["GET"])
+def tick_seconds():
+    """The last ~30 min of 1-second candles the agent built from ticks."""
+    from src import live_ticks
+    sym = _symbol_param(request.args)
+    return jsonify({"symbol": sym, **live_ticks.read_seconds(sym, LIVE_DIR)})
+
 
 def _code_defaults() -> dict:
     """Built-in defaults of sections whose settings live in the code

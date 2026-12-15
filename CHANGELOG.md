@@ -15,6 +15,21 @@ that heading to the new version and date, and tag the commit
 
 ## [Unreleased]
 
+### Added
+- **Live Terminal: 1-second candles.** Candles -> **1 sec (live ticks)**. The
+  agent's tick publisher folds every tick into 1-second candles (last 30 min
+  per symbol) and writes those of the symbols you view to
+  data/live/<broker>.sec.json; the chart loads them and then grows with each
+  tick. Needs the Live ticks switch on. Kronos isn't run on 1-second candles
+  (the badge says so); pick a minute timeframe for its forecast.
+- **Live Terminal: any symbol.** An **Any symbol…** box next to the symbol
+  buttons: candles, overlays and the Kronos forecast for any symbol the
+  broker knows, and - with Live ticks on - the agent streams it too while you
+  view it (data/live_watch.json, renewed by the page, dropped ~3 min after).
+  Custom symbols stay as removable chips and aren't replaced by the status
+  refresh. Display only - never traded. `POST /api/ticks/watch`,
+  `GET /api/ticks/seconds`.
+
 ### Fixed
 - **Price alerts on a broker with no agent never fired.** Alerts set while
   the dashboard shows a broker that is switched off for trading (e.g. Angel
