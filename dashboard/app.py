@@ -632,9 +632,10 @@ def get_bars():
     fetch_n = min(limit + OVERLAY_WARMUP_BARS, 1000) if want_overlays else limit
     try:
         raw_bars = client.get_historical_bars(symbol, timeframe, fetch_n)
+        source = (getattr(raw_bars, "attrs", None) or {}).get("source")
         full_df = bars_to_df(raw_bars)
         if full_df.empty:
-            return jsonify({"bars": [], "patterns": [], "overlays": None})
+            return jsonify({"bars": [], "patterns": [], "overlays": None, "source": source})
         overlays = None
         if want_overlays:
             try:
@@ -674,6 +675,7 @@ def get_bars():
                 })
 
         return jsonify({
+            "source": source,
             "symbol": symbol,
             "timeframe": timeframe,
             "bars": bars_data,
@@ -2727,6 +2729,8 @@ def kite_token():
 
 from src.brokers import angel as _angel_mod  # noqa: E402
 _angel_mod.CANDLE_CACHE_SECONDS = 15.0   # chart, forecast and Risk Model share one Angel candle fetch
+from src import yahoo_bars as _yahoo  # noqa: E402
+_angel_mod.FALLBACK_BARS = _yahoo.get_bars   # NSE charts from Yahoo when Angel refuses history (display only)
 
 AGENT_STALE_SECONDS = 600     # no market-phase heartbeat for this long = that broker's agent isn't running
 

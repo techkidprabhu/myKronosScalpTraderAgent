@@ -15,6 +15,14 @@ that heading to the new version and date, and tag the commit
 
 ## [Unreleased]
 
+### Added
+- **NSE charts fall back to Yahoo Finance when Angel refuses candle history.**
+  The dashboard asks Yahoo (`SYMBOL.NS`, free, no key) for the candles instead
+  of showing the error. Angel's live ticks still move the newest candle. The
+  chart says "candles from Yahoo Finance" while this happens. Display only:
+  the agent's trading decisions never use Yahoo, and the agent itself has no
+  fallback.
+
 ### Fixed
 - **Angel kept refusing candle history through the afternoon.** Requests
   30 s apart were refused too: Angel rations candle history over a longer

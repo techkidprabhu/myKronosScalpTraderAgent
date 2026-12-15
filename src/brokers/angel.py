@@ -99,6 +99,7 @@ CANDLE_BACKOFF = 1.0           # first wait; doubles each retry
 REST_MAX_PER_SEC = 3              # Angel REST calls per second, all clients in this process
 THROTTLE_COOLDOWN = 3.0           # after Angel says "access rate", everyone waits this long
 CANDLE_CACHE_SECONDS = 0.0        # the dashboard sets this; the agent never caches candles
+FALLBACK_BARS = None              # dashboard only: (symbol, resolution, n) -> bars when Angel refuses history
 _pace_lock = threading.Lock()
 _recent: deque = deque()
 _cool_until = 0.0
@@ -503,7 +504,9 @@ class AngelClient(BrokerClient):
         def cached():
             hit = _candle_cache.get(key)
             if hit and hit[3] >= n and time.monotonic() < hit[4]:
-                return self._with_ticks(hit[1].tail(n).copy(), ex, ts, resolution)
+                out = self._with_ticks(hit[1].tail(n).copy(), ex, ts, resolution)
+                out.attrs.update(hit[1].attrs)
+                return out
             return None
         with _candle_cache_lock:
             got = cached()
@@ -517,7 +520,19 @@ class AngelClient(BrokerClient):
                     return got
                 prev = _candle_cache.get(key)
             want = max(n, prev[3] if prev and time.monotonic() < prev[4] else 0)
-            df = self._fetch_bars(ex, ts, token, resolution, want)
+            try:
+                df = self._fetch_bars(ex, ts, token, resolution, want)
+                df.attrs["source"] = "angel"
+            except Exception as exc:  # noqa: BLE001
+                if FALLBACK_BARS is None or not (isinstance(exc, CandlesBlocked) or _rate_limited(exc)):
+                    raise
+                try:
+                    df = FALLBACK_BARS(self._canonical(ex, ts), resolution, want)
+                except Exception as fb:  # noqa: BLE001
+                    raise CandlesBlocked(f"{exc} (Yahoo fallback failed too: {fb})") from exc
+                df.attrs["source"] = "yahoo"
+                df.attrs["note"] = str(exc).split(" - ")[0]
+                logger.info("Angel refused candles for %s %s - drawing them from Yahoo", ts, resolution)
             hold = max(CANDLE_CACHE_SECONDS, _bar_hold_seconds(resolution))
             with _candle_cache_lock:
                 if len(_candle_cache) > 200:
@@ -525,7 +540,9 @@ class AngelClient(BrokerClient):
                     _candle_fetch_locks.clear()
                 # holding the api keeps its id unique while cached
                 _candle_cache[key] = (time.monotonic(), df, self.api, want, time.monotonic() + hold)
-            return self._with_ticks(df.tail(n).copy(), ex, ts, resolution)
+            out = self._with_ticks(df.tail(n).copy(), ex, ts, resolution)
+            out.attrs.update(df.attrs)
+            return out
 
     def _with_ticks(self, df: pd.DataFrame, ex: str, ts: str, resolution: str) -> pd.DataFrame:
         """Dashboard: move the forming candle with the latest live tick (or
