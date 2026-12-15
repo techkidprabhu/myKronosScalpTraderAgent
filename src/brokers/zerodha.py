@@ -22,8 +22,9 @@ developer dashboard (developers.kite.trade -> profile -> IP whitelist). A
 home connection with a changing IP will have its orders rejected; data
 calls still work from anywhere.
 
-Login: Kite access tokens expire every morning (~06:00 IST). Run
-`python kite_login.py` once a day; it saves the token to
+Login: Kite access tokens expire every morning (~06:00 IST). Log in once a
+day from the dashboard (Command Center -> Broker connections -> Zerodha ->
+Log in) or run `python kite_login.py`; it saves the token to
 data/kite_access_token, which this adapter reads. Until then the agent waits,
 retrying, and says so on Telegram.
 
@@ -118,7 +119,8 @@ class ZerodhaClient(BrokerClient):
             if not key:
                 raise BrokerError("KITE_API_KEY missing in .env")
             if not token:
-                raise BrokerError("No Kite access token - run `python kite_login.py` (tokens expire daily)")
+                raise BrokerError("No Kite access token - log in from the dashboard (Broker connections) "
+                                  "or run `python kite_login.py` (tokens expire daily)")
             kite = KiteConnect(api_key=key, timeout=int(connect_timeout or 20))
             kite.set_access_token(token)
         self.kite = kite
@@ -127,7 +129,7 @@ class ZerodhaClient(BrokerClient):
         except Exception as exc:  # noqa: BLE001
             if type(exc).__name__ in ("TokenException", "PermissionException") or "access_token" in str(exc):
                 raise BrokerError(f"Kite rejected the access token ({exc}) - it expires every morning: "
-                                  "run `python kite_login.py`") from exc
+                                  "log in from the dashboard (Broker connections) or run `python kite_login.py`") from exc
             raise BrokerError(f"Kite unreachable: {exc}") from exc
         self.account = str((profile or {}).get("user_id", ""))
 

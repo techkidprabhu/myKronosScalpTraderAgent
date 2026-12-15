@@ -265,6 +265,25 @@
           <span class="cc-muted" id="bc-sub">Checking…</span>
         </div>
         <div class="bc-tiles" id="bc-tiles"></div>
+        <div class="bc-kite" id="bc-kite" hidden>
+          <div class="bc-kite-head">
+            <h3>Zerodha daily login</h3>
+            <span class="cc-muted">Kite tokens expire every morning (~06:00 IST)</span>
+            <span id="bc-kite-state"></span>
+          </div>
+          <ol class="bc-kite-steps">
+            <li>Open the Kite login and sign in (password + 2FA).</li>
+            <li>Kite sends you to your app's redirect URL - copy that whole address from the browser bar.</li>
+            <li>Paste it here and connect. Same as running <code>python kite_login.py</code>.</li>
+          </ol>
+          <div class="bc-kite-row">
+            <button type="button" class="btn btn-primary" onclick="kiteOpen()">Open Kite login</button>
+            <input id="kite-token" type="text" placeholder="https://...?request_token=...&amp;action=login&amp;status=success"
+                   autocomplete="off" spellcheck="false" aria-label="Kite redirect URL or request token">
+            <button type="button" class="btn btn-success" id="kite-connect" onclick="kiteConnect()">Connect</button>
+          </div>
+          <div class="bc-kite-msg" id="kite-msg" role="status"></div>
+        </div>
       </section>
 
       <section class="cc-card ar-card" id="ar-card" aria-labelledby="ar-h">
@@ -7074,10 +7093,12 @@
       let d;
       try { d = await (await fetch("/api/broker_connections")).json(); }
       catch (err) { console.warn("Broker connections unavailable:", err); return; }
-      const list = d.brokers || [];
+      const all = d.brokers || [];
+      const list = all.filter(b => b.enabled !== false);         // the header badge: brokers that trade
       const badge = document.getElementById("badge-conns"), card = document.getElementById("bc-card");
-      badge.hidden = card.hidden = !list.length;
-      if (!list.length) return;
+      badge.hidden = !list.length;
+      card.hidden = !all.length;
+      if (!all.length) return;
       const showing = (typeof currentBroker !== "undefined" && currentBroker) || d.current;
       const down = list.filter(b => b.state === "disconnected" || b.state === "reconnecting");
       const anyLive = list.some(b => b.sandbox === false);
@@ -7085,9 +7106,13 @@
       document.getElementById("bc-badge-text").innerHTML = "BROKERS: " + list.map(b =>
         `<span class="bc-b"><span class="sdot ${esc(b.state)}"></span>${esc(b.name)}${bcMode(b) ? "·" + bcMode(b) : ""}</span>`).join(" ") + (down.length ? " ⚠" : "");
       badge.title = list.map(b => `${b.label}: ${BC_TEXT[b.state] || b.state}${b.detail ? " - " + b.detail : ""}`).join("\n") + "\nClick for details";
+      const offNames = d.switched_off_names || [];
       document.getElementById("bc-sub").textContent =
-        `${list.length} enabled${d.switched_off ? ` · ${d.switched_off} switched off` : ""} · checked ${fmtTime(new Date(), true)}`;
-      document.getElementById("bc-tiles").innerHTML = list.map(b => {
+        `${list.length} trading${all.length > list.length ? ` · ${all.length - list.length} for data only` : ""}`
+        + `${offNames.length ? ` · switched off: ${offNames.join(", ")}` : ""} · checked ${fmtTime(new Date(), true)}`;
+      const z = all.find(b => b.kite);
+      kiteState(z ? z.kite : null);
+      document.getElementById("bc-tiles").innerHTML = all.map(b => {
         const mode = bcMode(b);
         const since = b.since && b.state !== "unknown" ? ` for ${bcAgo(b.since)}` : "";
         const fails = b.failures ? ` · ${b.failures} failed check${b.failures > 1 ? "s" : ""}` : "";
@@ -7095,16 +7120,66 @@
                     : b.agent_seen ? `agent last seen ${bcAgo(b.agent_seen)} ago` : "agent not started";
         const from = b.source === "dashboard" ? " · seen by the dashboard" : "";
         const here = b.name === showing;
-        return `<div class="bc-tile ${esc(b.state)}${here ? " here" : ""}">
+        const off = b.enabled === false;
+        const k = b.kite;
+        const kiteLine = k ? `<div class="bc-m">Kite token: ${k.fresh ? `<b>saved today ${fmtTime(new Date(k.saved_at * 1000), true)}</b>`
+                                : k.saved_at ? "<b>expired</b> (from before 06:00 IST)" : "<b>none yet</b>"}${k.keys ? "" : " · KITE_API_KEY / SECRET missing in .env"}</div>` : "";
+        const action = k && k.keys ? `<button type="button" class="btn btn-sm ${k.fresh ? "" : "btn-primary"} bc-go" onclick="kiteToggle(true)">Log in</button>`
+                     : here ? `<span class="bc-here">showing</span>`
+                     : off ? "" : `<button type="button" class="btn btn-sm bc-go" onclick="bcPick('${esc(b.name)}')">Show</button>`;
+        return `<div class="bc-tile ${esc(b.state)}${here ? " here" : ""}${off ? " off" : ""}">
           <div class="bc-t"><span class="sdot ${esc(b.state)}"></span><span class="bc-name">${esc(b.label || b.name)}</span>
             ${mode ? `<span class="badge ${mode === "LIVE" ? "danger" : "purple"} bc-mode">${mode}</span>` : ""}
-            ${here ? `<span class="bc-here">showing</span>` : `<button type="button" class="btn btn-sm bc-go" onclick="bcPick('${esc(b.name)}')">Show</button>`}</div>
+            ${action}</div>
           <div class="bc-m">${esc(b.market)} · <b>${esc(BC_TEXT[b.state] || b.state)}</b>${since}${fails}</div>
-          <div class="bc-m">${agent}${from}${b.data_source && b.data_source !== b.adapter ? " · prices from " + esc(b.data_source) : ""}</div>
+          <div class="bc-m">${off ? `<span class="bc-offtag" title="enabled: false - no agent trades it; the dashboard still uses it for data">trading off</span> · data for the dashboard` : agent + from}${b.data_source && b.data_source !== b.adapter ? " · prices from " + esc(b.data_source) : ""}</div>
+          ${kiteLine}
           ${b.detail && b.state !== "connected" ? `<div class="bc-err" title="${esc(b.detail)}">${esc(b.detail)}</div>` : ""}
         </div>`;
       }).join("");
     }
+    // Zerodha daily login - same flow as kite_login.py (and AiTradecall's dashboard)
+    let kiteOpenedByUser = false;
+    function kiteState(k) {
+      const box = document.getElementById("bc-kite");
+      if (!k || !k.keys) { box.hidden = true; return; }
+      if (!k.fresh && !kiteOpenedByUser) box.hidden = false;      // no token for today: show it
+      document.getElementById("bc-kite-state").innerHTML = k.fresh
+        ? `<span class="badge success bc-mode">token saved ${fmtTime(new Date(k.saved_at * 1000), true)}</span>`
+        : `<span class="badge warning bc-mode">login needed</span>`;
+    }
+    function kiteToggle(show) {
+      kiteOpenedByUser = true;
+      const box = document.getElementById("bc-kite");
+      box.hidden = show === undefined ? !box.hidden : !show;
+      if (!box.hidden) box.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+    async function kiteOpen() {
+      const msg = document.getElementById("kite-msg");
+      const r = await fetch("/api/kite/login_url"); const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.url) { msg.className = "bc-kite-msg err"; msg.textContent = j.error || "Couldn't get the Kite login link"; return; }
+      window.open(j.url, "_blank", "noopener");
+      msg.className = "bc-kite-msg"; msg.textContent = "Kite login opened in a new tab. After signing in, copy the address you land on and paste it above.";
+      document.getElementById("kite-token").focus();
+    }
+    async function kiteConnect() {
+      const input = document.getElementById("kite-token"), msg = document.getElementById("kite-msg"), btn = document.getElementById("kite-connect");
+      const v = input.value.trim();
+      if (!v) { msg.className = "bc-kite-msg err"; msg.textContent = "Paste the redirect URL (or the request_token) first."; input.focus(); return; }
+      btn.disabled = true; msg.className = "bc-kite-msg"; msg.textContent = "Connecting to Kite…";
+      try {
+        const r = await fetch("/api/kite/token", { method: "POST", headers: { "Content-Type": "application/json" },
+                                                     body: JSON.stringify({ request_token: v }) });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) { msg.className = "bc-kite-msg err"; msg.textContent = j.error || j.message || "Kite login failed"; return; }
+        input.value = ""; msg.className = "bc-kite-msg ok"; msg.textContent = j.result;
+        if (typeof showToast === "function") showToast(j.result, { kind: "success" });
+        kiteOpenedByUser = false;
+        loadConnections();
+      } finally { btn.disabled = false; }
+    }
+    document.getElementById("kite-token").addEventListener("keydown", e => { if (e.key === "Enter") kiteConnect(); });
+
     loadConnections();
     setInterval(() => { if (!document.hidden) loadConnections(); }, 20000);
 

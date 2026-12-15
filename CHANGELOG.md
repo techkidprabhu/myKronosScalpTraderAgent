@@ -15,6 +15,23 @@ that heading to the new version and date, and tag the commit
 
 ## [Unreleased]
 
+### Added
+- **Zerodha daily login from the dashboard** (as in AiTradecall): Command
+  Center -> Broker connections -> Zerodha -> **Log in**. Open the Kite login,
+  paste the redirect URL back, Connect. Saves data/kite_access_token (0600),
+  exactly like `python kite_login.py`, and the dashboard reconnects at once;
+  running agents pick it up on their next reconnect. The panel opens by
+  itself when there's no token since 06:00 IST. `GET /api/kite/login_url`,
+  `POST /api/kite/token`.
+
+### Fixed
+- **Broker connections hid switched-off brokers the dashboard still uses.**
+  Angel (options card / Zerodha's price source) showed nowhere and a down
+  Zerodha was invisible. The card now also lists brokers with
+  `enabled: false` that the dashboard connects to, plus Zerodha whenever
+  KITE keys are set, marked "trading off"; the subtitle names the rest. The
+  header badge still lists only the brokers that trade.
+
 ### Fixed
 - **Broker connections: IG (and any broker the dashboard isn't showing) had
   no PAPER / LIVE tag.** The tag came only from the dashboard's own

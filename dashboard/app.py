@@ -4,12 +4,13 @@ import json
 import logging
 import os
 import re
+from urllib.parse import parse_qs, urlparse
 import sqlite3
 import subprocess
 import sys
 import threading
 import time
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import numpy as np
@@ -2396,6 +2397,83 @@ def _env_sandbox(adapter: str) -> bool | None:
     return None
 
 
+# ---- Zerodha daily login (same flow as kite_login.py / AiTradecall's dashboard) --------
+KITE_TOKEN_FILE = ROOT_DIR / "data" / "kite_access_token"
+IST_TZ = timezone(timedelta(hours=5, minutes=30))
+_kite_factory = None          # tests replace this; otherwise kiteconnect.KiteConnect
+
+
+def _kite_cls():
+    if _kite_factory is not None:
+        return _kite_factory
+    try:
+        from kiteconnect import KiteConnect
+    except ImportError:
+        raise BadRequest("The Kite SDK isn't installed: pip install kiteconnect") from None
+    return KiteConnect
+
+
+def _kite_status() -> dict:
+    """Is a Kite token saved since this morning's expiry (~06:00 IST)?"""
+    has_keys = bool(os.environ.get("KITE_API_KEY") and os.environ.get("KITE_API_SECRET"))
+    saved = KITE_TOKEN_FILE.stat().st_mtime if KITE_TOKEN_FILE.exists() else None
+    now = datetime.now(IST_TZ)
+    cutoff = now.replace(hour=6, minute=0, second=0, microsecond=0)
+    if now < cutoff:
+        cutoff -= timedelta(days=1)
+    fresh = bool(saved and datetime.fromtimestamp(saved, IST_TZ) >= cutoff)
+    return {"keys": has_keys, "saved_at": saved, "fresh": fresh}
+
+
+@app.route("/api/kite/login_url", methods=["GET"])
+def kite_login_url():
+    key = os.environ.get("KITE_API_KEY")
+    if not key:
+        raise BadRequest("KITE_API_KEY missing in .env")
+    return jsonify({"url": _kite_cls()(api_key=key).login_url(), **_kite_status()})
+
+
+@app.route("/api/kite/token", methods=["POST"])
+def kite_token():
+    """Exchange the request_token (or the whole redirect URL) for today's
+    access token, save it where the agent reads it, and reconnect."""
+    key, secret = os.environ.get("KITE_API_KEY"), os.environ.get("KITE_API_SECRET")
+    if not key or not secret:
+        raise BadRequest("Set KITE_API_KEY and KITE_API_SECRET in .env first")
+    text = str((request.get_json(silent=True) or {}).get("request_token") or "").strip()
+    if "request_token=" in text:
+        text = parse_qs(urlparse(text).query).get("request_token", [""])[0] or \
+            text.split("request_token=", 1)[1].split("&", 1)[0]
+    if not re.fullmatch(r"[A-Za-z0-9]{6,64}", text or ""):
+        raise BadRequest("Paste the redirect URL from Kite (it has request_token=...) or the token itself")
+    try:
+        session = _kite_cls()(api_key=key).generate_session(text, api_secret=secret)
+    except Exception as exc:  # noqa: BLE001
+        msg = str(exc)
+        return jsonify({"error": f"Kite login failed: {msg}"
+                        + (" - request tokens work once and only for a few minutes; log in again"
+                           if "token" in msg.lower() else "")}), 400
+    KITE_TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
+    KITE_TOKEN_FILE.write_text(session["access_token"])
+    try:
+        os.chmod(KITE_TOKEN_FILE, 0o600)
+    except OSError:
+        pass
+    with _broker_init_lock:                     # the dashboard's Zerodha client reconnects now
+        for name, st in _clients.items():
+            if name == "zerodha" or (st.get("client") is None and "kite" in str(st.get("error", "")).lower()):
+                if st.get("client") is not None:
+                    try:
+                        st["client"].close()
+                    except Exception:  # noqa: BLE001
+                        pass
+                st.update(client=None, failed_at=0.0, error="")
+    who = session.get("user_name") or session.get("user_id") or ""
+    logger.info("Kite access token saved from the dashboard for %s", session.get("user_id", "?"))
+    return jsonify({"result": f"Kite connected{f' ({who})' if who else ''}. The agent picks the token up "
+                              "on its next reconnect (about 30 s).", **_kite_status()})
+
+
 AGENT_STALE_SECONDS = 600     # no market-phase heartbeat for this long = that broker's agent isn't running
 
 
@@ -2442,9 +2520,20 @@ def get_broker_connections():
     Command Center card. Reads only: never opens a broker connection."""
     raw = load_raw_config()
     try:
-        specs = [s for s in broker_specs(raw) if s.enabled]
+        every = broker_specs(raw)
     except ValueError as exc:
         raise BadRequest(f"config.yaml brokers section: {exc}") from None
+    # enabled brokers, plus switched-off ones the dashboard still connects to
+    # (the header picker, the options card, a data_source) - so a broker that
+    # is off for trading but down for data still shows
+    used = {s.data_source for s in every if s.enabled and s.data_source}
+    opts = (raw.get("options_view") or {})
+    if opts.get("enabled"):
+        used.add(str(opts.get("broker") or "angel"))
+    if os.environ.get("KITE_API_KEY") and os.environ.get("KITE_API_SECRET"):
+        used.add("zerodha")                 # its daily login lives on its tile
+    specs = [s for s in every if s.enabled or s.name in used
+             or (_clients.get(s.name) or {}).get("client") is not None or (_clients.get(s.name) or {}).get("error")]
     now = time.time()
     out = []
     for spec in specs:
@@ -2462,9 +2551,14 @@ def get_broker_connections():
                 conn.close()
             except (sqlite3.Error, ValueError):
                 pass
-        out.append(_connection_view(spec, health, phase, now))
-    off = sum(1 for s in broker_specs(raw) if not s.enabled)
-    return jsonify({"brokers": out, "current": current_spec(raw).name, "switched_off": off, "ts": now})
+        view = _connection_view(spec, health, phase, now)
+        view["enabled"] = spec.enabled
+        if spec.adapter == "zerodha":
+            view["kite"] = _kite_status()
+        out.append(view)
+    off = [s.name for s in every if not s.enabled and s not in specs]
+    return jsonify({"brokers": out, "current": current_spec(raw).name, "switched_off": len(off),
+                    "switched_off_names": off, "ts": now})
 
 
 def _get_path(cfg: dict, key: str):
