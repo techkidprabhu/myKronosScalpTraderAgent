@@ -83,7 +83,7 @@ def _data(resp) -> object:
 # Angel's candle API allows about 3 requests a second per account. Over that it
 # answers with an empty body (the SDK then fails to parse it) or an "access
 # rate" message, so candle requests are spaced out and retried.
-CANDLE_MIN_INTERVAL = 0.4      # seconds between candle requests
+CANDLE_MIN_INTERVAL = 1.0      # seconds between candle requests (Angel refuses bursts faster than ~1/s)
 CANDLE_RETRIES = 3             # extra attempts after a rate-limit style failure
 CANDLE_BACKOFF = 1.0           # first wait; doubles each retry
 
@@ -105,6 +105,7 @@ _CANDLE_LOCK = threading.Lock()   # candle requests: one at a time, CANDLE_MIN_I
 _last_candle = [0.0]
 _candle_cache: dict = {}
 _candle_cache_lock = threading.Lock()
+_candle_fetch_locks: dict = {}
 # Candle circuit breaker: when Angel blocks candle history ("access rate")
 # it stays blocked for minutes, and every further request can extend the
 # block. After a refusal survives one short retry, candle requests stop for
@@ -464,19 +465,42 @@ class AngelClient(BrokerClient):
     # ---- market data ------------------------------------------------
     def get_historical_bars(self, symbol: str, resolution: str, num_points: int) -> pd.DataFrame:
         ex, ts, token, _ = self._ids(symbol)
-        if CANDLE_CACHE_SECONDS > 0:          # dashboard only: chart + forecast + Risk Model share one fetch
-            key = (id(self.api), ex, token, resolution, int(num_points))
+        if CANDLE_CACHE_SECONDS > 0:
+            return self._shared_bars(ex, ts, token, resolution, int(num_points))
+        return self._fetch_bars(ex, ts, token, resolution, num_points)
+
+    def _shared_bars(self, ex: str, ts: str, token: str, resolution: str, n: int) -> pd.DataFrame:
+        """Dashboard only. One download per symbol and timeframe serves every
+        size asked within CANDLE_CACHE_SECONDS - the chart's 400 candles also
+        answer the forecast's 101 - and a request arriving while that
+        download runs waits for it instead of sending a second one."""
+        key = (id(self.api), ex, token, resolution)
+
+        def cached():
+            hit = _candle_cache.get(key)
+            if hit and hit[3] >= n and time.monotonic() - hit[0] < CANDLE_CACHE_SECONDS:
+                return hit[1].tail(n).copy()
+            return None
+        with _candle_cache_lock:
+            got = cached()
+            if got is not None:
+                return got
+            lock = _candle_fetch_locks.setdefault(key, threading.Lock())
+        with lock:                                     # one download per symbol + timeframe at a time
             with _candle_cache_lock:
-                hit = _candle_cache.get(key)
-            if hit and time.monotonic() - hit[0] < CANDLE_CACHE_SECONDS:
-                return hit[1].copy()
-            df = self._fetch_bars(ex, ts, token, resolution, num_points)
+                got = cached()                         # it may have arrived while we waited
+                if got is not None:
+                    return got
+                prev = _candle_cache.get(key)
+            want = max(n, prev[3] if prev and time.monotonic() - prev[0] < CANDLE_CACHE_SECONDS else 0)
+            df = self._fetch_bars(ex, ts, token, resolution, want)
             with _candle_cache_lock:
                 if len(_candle_cache) > 200:
                     _candle_cache.clear()
-                _candle_cache[key] = (time.monotonic(), df, self.api)   # holding the api keeps its id unique
-            return df.copy()
-        return self._fetch_bars(ex, ts, token, resolution, num_points)
+                    _candle_fetch_locks.clear()
+                # holding the api keeps its id unique while cached
+                _candle_cache[key] = (time.monotonic(), df, self.api, want)
+            return df.tail(n).copy()
 
     def _fetch_bars(self, ex: str, ts: str, token: str, resolution: str, num_points: int) -> pd.DataFrame:
         interval = INTERVAL[resolution]

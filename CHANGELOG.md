@@ -16,6 +16,16 @@ that heading to the new version and date, and tag the commit
 ## [Unreleased]
 
 ### Fixed
+- **Angel refused candles right after switching a symbol's timeframe.** The
+  chart (400 candles with indicator warm-up) and the Kronos forecast (101)
+  asked for the same symbol and timeframe at the same moment; the 15 s
+  cache keyed by size treated them as different, so two candle requests hit
+  Angel within a second and it refused the second. The dashboard now keeps
+  one download per symbol and timeframe (the largest asked) and cuts smaller
+  requests from it, a request arriving during that download waits for it,
+  and candle requests to Angel are spaced 1 s apart (was 0.4 s).
+
+### Fixed
 - **Angel kept refusing candle history ("access rate") even when paced.**
   Once Angel blocks an account's candle history it stays blocked for
   minutes, and every further request - including our 1/2/4 s retries - can
