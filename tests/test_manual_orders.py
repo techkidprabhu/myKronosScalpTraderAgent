@@ -133,7 +133,8 @@ def test_positions_fall_back_when_quotes_fail(client, live, monkeypatch):  # noq
     assert p["current_price"] == 1.0 and p["price_source"] == "broker"
 
 
-def test_manual_order_endpoint_queues_and_validates(client, live):  # noqa: F811
+def test_manual_order_endpoint_queues_and_validates(client, live, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(dash, "alerts_checked_by", lambda spec, now=None: "agent")   # its agent is running
     r = client.post("/api/manual_order", json={"symbol": "us.aapl", "action": "buy", "quantity": 5}, headers=AUTH)
     assert r.status_code == 200 and r.get_json()["ok"]
     for bad in ({"symbol": "", "action": "BUY", "quantity": 1},
@@ -145,3 +146,21 @@ def test_manual_order_endpoint_queues_and_validates(client, live):  # noqa: F811
     rows = client.get("/api/positions", headers=AUTH).get_json()["manual_orders"]
     assert [(r["action"], r["symbol"], r["status"]) for r in rows] == [
         ("CLOSE", "X", "queued"), ("BUY", "US.AAPL", "queued")]
+
+
+def test_manual_order_refused_when_no_agent_runs(client, live):  # noqa: F811
+    """Nothing would place it (e.g. Angel switched off for trading): refuse, queue nothing."""
+    r = client.post("/api/manual_order", json={"symbol": "US.AAPL", "action": "BUY", "quantity": 5}, headers=AUTH)
+    assert r.status_code == 409 and "No agent is running" in r.get_json()["error"]
+    audit = AuditLog(str(dash._db_path()))
+    try:
+        assert audit.recent_manual_orders() == []
+    finally:
+        audit.close()
+
+
+def test_live_terminal_has_the_trade_bar():
+    from pathlib import Path
+    html = (Path(__file__).resolve().parent.parent / "dashboard" / "templates" / "index.html").read_text()
+    assert 'id="lt-trade"' in html and "function ltTrade(action)" in html
+    assert "openManualConfirm(action, null, { symbol: sym, qty, notes })" in html   # same confirm + endpoint

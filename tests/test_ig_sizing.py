@@ -214,6 +214,7 @@ def test_manual_orders_take_fractions_only_on_ig(client, monkeypatch):  # noqa: 
     import dataclasses
     import dashboard.app as dash
     real = dash.current_spec
+    monkeypatch.setattr(dash, "alerts_checked_by", lambda spec, now=None: "agent")   # its agent is running
 
     def as_adapter(name):
         return lambda raw=None: dataclasses.replace(real(raw), adapter=name)
