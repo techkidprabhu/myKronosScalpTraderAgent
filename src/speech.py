@@ -28,6 +28,7 @@ import os
 import queue
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 from datetime import datetime
@@ -74,8 +75,10 @@ def write_settings(changes: dict, path: Path | None = None) -> dict:
             raise ValueError(f"{k} must be HH:MM")
         if k == "engine" and v not in ENGINES:
             raise ValueError(f"engine must be one of {', '.join(ENGINES)}")
-        if k == "piper_model" and v and not str(v).endswith(".onnx"):
+        if k == "piper_model" and v and not str(v).strip().endswith(".onnx"):
             raise ValueError("piper_model must be the path of a .onnx voice")
+        if k == "piper_model":
+            v = str(v or "").strip()
         cur[k] = v
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_suffix(".tmp")
@@ -102,6 +105,31 @@ def in_quiet_hours(settings: dict, now: datetime | None = None) -> bool:
     return a <= t < b if a < b else (t >= a or t < b)          # overnight window, e.g. 22:00-07:00
 
 
+MODELS_DIR = ROOT / "models" / "piper"
+
+
+def piper_exe() -> str | None:
+    """The piper command: on PATH, or next to this Python (pip installs it in
+    the virtualenv's bin/, which start.sh doesn't put on PATH)."""
+    found = shutil.which("piper")
+    if found:
+        return found
+    beside = Path(sys.executable).parent / "piper"
+    return str(beside) if beside.exists() else None
+
+
+def piper_model(settings: dict) -> str:
+    """The voice set in the card, else the first .onnx voice in models/piper/."""
+    model = str(settings.get("piper_model") or "").strip()
+    if model:
+        return str(Path(model).expanduser())
+    try:
+        voices = sorted(MODELS_DIR.glob("*.onnx"))
+    except OSError:
+        voices = []
+    return str(voices[0]) if voices else ""
+
+
 def _player() -> list[str] | None:
     for cmd in (["paplay"], ["aplay", "-q"], ["afplay"]):
         if shutil.which(cmd[0]):
@@ -111,13 +139,31 @@ def _player() -> list[str] | None:
 
 def available_engines(settings: dict | None = None) -> dict[str, bool]:
     s = settings or read_settings()
-    model = s.get("piper_model") or ""
+    model = piper_model(s)
     return {
-        "piper": bool(shutil.which("piper") and model and Path(model).exists() and _player()),
+        "piper": bool(piper_exe() and model and Path(model).exists() and Path(model + ".json").exists() and _player()),
         "espeak": bool(shutil.which("espeak-ng") or shutil.which("espeak")),
         "spd-say": bool(shutil.which("spd-say")),
         "say": bool(shutil.which("say")),
     }
+
+
+def piper_status(settings: dict | None = None) -> dict:
+    """What's missing for Piper, for the dashboard."""
+    s = settings or read_settings()
+    exe, model = piper_exe(), piper_model(s)
+    problems = []
+    if not exe:
+        problems.append("piper command not found (pip install piper-tts in the agent's virtualenv)")
+    if not model:
+        problems.append("no voice: put a .onnx voice and its .onnx.json in models/piper/ or set its path")
+    elif not Path(model).exists():
+        problems.append(f"voice file not found: {model}")
+    elif not Path(model + ".json").exists():
+        problems.append(f"the voice's config is missing: {Path(model).name}.json must sit next to it")
+    if not _player():
+        problems.append("no audio player (paplay or aplay) found")
+    return {"exe": exe, "model": model, "ok": not problems, "problems": problems}
 
 
 def pick_engine(settings: dict) -> str | None:
@@ -146,7 +192,7 @@ def speak_now(text: str, settings: dict | None = None, *, run=subprocess.run) ->
             with tempfile.TemporaryDirectory() as d:
                 wav = os.path.join(d, "say.wav")
                 length = round(170 / rate, 2)                     # piper: bigger length_scale = slower
-                run(["piper", "--model", s["piper_model"], "--output_file", wav, "--length_scale", str(length)],
+                run([piper_exe(), "--model", piper_model(s), "--output_file", wav, "--length_scale", str(length)],
                     input=text.encode(), capture_output=True, timeout=SPEAK_TIMEOUT, check=True)
                 player = _player()
                 cmd = player + ([f"--volume={int(65536 * vol / 100)}"] if player[0] == "paplay" else []) + [wav]

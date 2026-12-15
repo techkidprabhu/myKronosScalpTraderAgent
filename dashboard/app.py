@@ -2418,6 +2418,7 @@ def _alerts_payload(store) -> dict:
         positions = []
     return {"alerts": store.list(), "events": store.events(0, 20), "positions": positions,
             "speech": s, "engines": _speech.available_engines(s), "engine": _speech.pick_engine(s),
+            "piper": _speech.piper_status(s),
             "kinds": list(_pa.KINDS)}
 
 
@@ -2497,7 +2498,8 @@ def set_speech():
         s = _speech.write_settings(request.get_json(silent=True) or {}, SPEECH_SETTINGS)
     except ValueError as exc:
         raise BadRequest(str(exc)) from None
-    return jsonify({"speech": s, "engines": _speech.available_engines(s), "engine": _speech.pick_engine(s)})
+    return jsonify({"speech": s, "engines": _speech.available_engines(s), "engine": _speech.pick_engine(s),
+                    "piper": _speech.piper_status(s)})
 
 
 @app.route("/api/speech/test", methods=["POST"])

@@ -174,13 +174,38 @@ def test_speak_now_engines(tmp_path, monkeypatch):
     model.write_text("x")
     have.update({"piper", "paplay", "espeak-ng"})
     s2 = {**s, "piper_model": str(model)}
-    assert speech.pick_engine(s2) == "piper"
+    assert speech.pick_engine(s2) == "espeak"                       # the voice's .onnx.json is missing
+    assert "must sit next to it" in speech.piper_status(s2)["problems"][0]
+    (tmp_path / "en_US-amy-medium.onnx.json").write_text("{}")
+    assert speech.pick_engine(s2) == "piper" and speech.piper_status(s2)["ok"]
     ok, eng = speech.speak_now("hi", s2, run=lambda cmd, **k: ran.append(cmd))
-    assert ok and eng == "piper" and ran[-2][:3] == ["piper", "--model", str(model)] and ran[-1][0] == "paplay"
+    assert ok and eng == "piper" and ran[-2][:3] == ["/usr/bin/piper", "--model", str(model)] and ran[-1][0] == "paplay"
 
     def fail(cmd, **k):
         raise OSError("no audio device")
     assert speech.speak_now("x", s2, run=fail) == (False, "piper failed: no audio device")
+
+
+def test_piper_found_in_the_virtualenv_and_models_folder(tmp_path, monkeypatch):
+    venv_bin = tmp_path / "venv" / "bin"
+    venv_bin.mkdir(parents=True)
+    (venv_bin / "piper").write_text("#!/bin/sh")
+    monkeypatch.setattr(speech.sys, "executable", str(venv_bin / "python"))
+    monkeypatch.setattr(speech.shutil, "which", lambda c: "/usr/bin/aplay" if c == "aplay" else None)
+    assert speech.piper_exe() == str(venv_bin / "piper")            # start.sh doesn't put venv/bin on PATH
+    models = tmp_path / "models" / "piper"
+    models.mkdir(parents=True)
+    monkeypatch.setattr(speech, "MODELS_DIR", models)
+    s = speech.read_settings(tmp_path / "none.json")
+    st = speech.piper_status(s)
+    assert not st["ok"] and "no voice" in st["problems"][0]
+    (models / "en_GB-alan-medium.onnx").write_text("x")
+    (models / "en_GB-alan-medium.onnx.json").write_text("{}")
+    assert speech.piper_model(s) == str(models / "en_GB-alan-medium.onnx")
+    assert speech.piper_status(s)["ok"] and speech.pick_engine(s) == "piper"
+    p = tmp_path / "speech.json"
+    assert speech.write_settings({"piper_model": "  ~/voices/x.onnx "}, p)["piper_model"] == "~/voices/x.onnx"
+    assert speech.piper_model(speech.read_settings(p)).endswith("/voices/x.onnx") and "~" not in speech.piper_model(speech.read_settings(p))
 
 
 def test_speaker_queue_respects_switch(tmp_path):
