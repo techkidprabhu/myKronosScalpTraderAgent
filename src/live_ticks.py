@@ -14,6 +14,16 @@ the dashboard, which runs in another process:
 
 moomoo: OpenD quote push for the watched codes (src/brokers/moomoo_ticks.py).
 
+Viewed symbols: the dashboard can ask for ticks of a symbol the agent isn't
+watching (a custom symbol on the Live Terminal) - data/live_watch.json
+{broker: {symbol: last_asked}}; asks expire after WATCH_TTL unless renewed.
+
+1-second candles: the publisher folds every tick it sees into 1-second
+OHLC candles (last SECONDS_KEEP per symbol) and writes those of the viewed
+symbols to data/live/<broker>.sec.json every couple of seconds, for the
+Live Terminal's "1 sec" chart. Ticks arrive about twice a second, so a
+second's high/low is that of the ticks seen.
+
 Off by default. The Live Terminal's "Live ticks" switch writes
 data/live_ticks.json; the agent notices within a second, no restart. With
 it off, Angel's WebSocket is closed and nothing is written. Nothing that
@@ -26,6 +36,7 @@ import logging
 import os
 import threading
 import time
+from collections import deque
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -37,6 +48,11 @@ PUBLISH_SECONDS = 0.5
 HEARTBEAT_SECONDS = 2.0          # rewrite at least this often, so the dashboard knows the agent is alive
 RESYNC_SECONDS = 60.0            # re-send the symbol list (restarts a dropped stream)
 STALE_SECONDS = 15.0             # a file older than this = the agent isn't publishing
+WATCH_PATH = ROOT / "data" / "live_watch.json"
+WATCH_TTL = 180.0                # a viewed symbol stays subscribed this long after the last ask
+MAX_WATCH = 10                   # viewed symbols per broker
+SECONDS_KEEP = 1800              # 1-second candles kept per symbol (30 min)
+SECONDS_WRITE = 2.0
 
 
 def read_switch(path: Path | None = None) -> dict:
@@ -56,6 +72,45 @@ def write_switch(enabled: bool, path: Path | None = None) -> dict:
     tmp.write_text(json.dumps(d))
     os.replace(tmp, p)
     return d
+
+
+def _read_watch(path: Path | None = None) -> dict:
+    try:
+        d = json.loads(Path(path or WATCH_PATH).read_text())
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def add_watch(broker: str, symbol: str, path: Path | None = None, now: float | None = None) -> list[str]:
+    """Keep `symbol` subscribed for `broker` for WATCH_TTL (the dashboard renews it while viewed)."""
+    now = time.time() if now is None else now
+    p = Path(path or WATCH_PATH)
+    d = _read_watch(p)
+    mine = {s: t for s, t in (d.get(broker) or {}).items() if now - float(t) < WATCH_TTL}
+    mine[canon(symbol)] = now
+    mine = dict(sorted(mine.items(), key=lambda kv: -kv[1])[:MAX_WATCH])
+    d[broker] = mine
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(d))
+    os.replace(tmp, p)
+    return sorted(mine)
+
+
+def watched(broker: str, path: Path | None = None, now: float | None = None) -> list[str]:
+    now = time.time() if now is None else now
+    return sorted(s for s, t in (_read_watch(path).get(broker) or {}).items() if now - float(t) < WATCH_TTL)
+
+
+def fold_second(bars: deque, price: float, ts: float) -> None:
+    """Fold one tick into a list of 1-second candles [t, o, h, l, c]."""
+    sec = int(ts)
+    if bars and bars[-1][0] == sec:
+        b = bars[-1]
+        b[2], b[3], b[4] = max(b[2], price), min(b[3], price), price
+    elif not bars or sec > bars[-1][0]:
+        bars.append([sec, price, price, price, price])
 
 
 def canon(symbol: str) -> str:
@@ -97,6 +152,11 @@ class Publisher:
         self._written_at = 0.0
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self.watch_path: Path | None = None
+        self.seconds: dict[str, deque] = {}
+        self._tick_seen: dict[str, object] = {}
+        self._sec_written = 0.0
+        self.sec_path = Path(live_dir or LIVE_DIR) / f"{_safe(name)}.sec.json"
 
     # ---- one pass (the thread calls this; tests call it directly) -------
     def step(self, now: float | None = None):
@@ -109,7 +169,8 @@ class Publisher:
             if self.active:
                 self._off(broker)
             return
-        symbols = sorted(set(self.symbols))
+        viewed = watched(self.name, self.watch_path, now)
+        symbols = sorted(set(self.symbols) | set(viewed))
         if (not self.active or symbols != self._sent_symbols or broker is not self._sent_broker
                 or now - self._sent_at >= RESYNC_SECONDS):
             try:
@@ -126,6 +187,17 @@ class Publisher:
         except Exception:  # noqa: BLE001
             logger.debug("Live quotes failed", exc_info=True)
             quotes = {}
+        for sym, q in quotes.items():                       # 1-second candles from every new tick
+            price = (q or {}).get("price")
+            stamp = (q or {}).get("at") or (q or {}).get("ts_ms")
+            if not price or self._tick_seen.get(sym) == stamp:
+                continue
+            self._tick_seen[sym] = stamp
+            ts = (q.get("ts_ms") / 1000) if q.get("ts_ms") else (q.get("at") or now)
+            fold_second(self.seconds.setdefault(sym, deque(maxlen=SECONDS_KEEP)), float(price), float(ts))
+        if viewed and now - self._sec_written >= SECONDS_WRITE:
+            self._sec_written = now
+            self._write_seconds(viewed, now)
         if quotes == self._last_quotes and now - self._written_at < HEARTBEAT_SECONDS:
             return
         try:
@@ -144,16 +216,28 @@ class Publisher:
         except OSError:
             logger.debug("Writing live ticks failed", exc_info=True)
 
+    def _write_seconds(self, viewed: list[str], now: float):
+        payload = {"broker": self.name, "ts": now,
+                   "bars": {s: list(self.seconds[s]) for s in viewed if s in self.seconds}}
+        try:
+            self.sec_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.sec_path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(payload, separators=(",", ":")))
+            os.replace(tmp, self.sec_path)
+        except OSError:
+            logger.debug("Writing 1-second candles failed", exc_info=True)
+
     def _off(self, broker):
         if broker is not None:
             try:
                 broker.stop_live_ticks()
             except Exception:  # noqa: BLE001
                 logger.debug("Stopping live ticks failed", exc_info=True)
-        try:
-            self.path.unlink()
-        except OSError:
-            pass
+        for f in (self.path, self.sec_path):
+            try:
+                f.unlink()
+            except OSError:
+                pass
         self.active, self._sent_symbols, self._sent_broker, self._last_quotes = False, None, None, None
         logger.info("Live ticks off for %s", self.name)
 
@@ -187,7 +271,7 @@ def read_quote(symbol: str, live_dir: Path | None = None, max_age: float = STALE
     best: dict = {"quote": None, "broker": None, "status": None, "note": None, "live": False}
     d = Path(live_dir or LIVE_DIR)
     try:
-        files = sorted(d.glob("*.json"))
+        files = sorted(f for f in d.glob("*.json") if not f.name.endswith(".sec.json"))
     except OSError:
         files = []
     for f in files:
@@ -201,4 +285,28 @@ def read_quote(symbol: str, live_dir: Path | None = None, max_age: float = STALE
         if best["broker"] is None or (q and (best["quote"] is None or q.get("at", 0) > best["quote"].get("at", 0))):
             best = {"quote": q, "broker": data.get("broker"), "status": data.get("status"),
                     "note": data.get("note"), "live": True}
+    return best
+
+
+def read_seconds(symbol: str, live_dir: Path | None = None, now: float | None = None) -> dict:
+    """1-second candles for `symbol` from the freshest broker file:
+    {"bars": [{time, open, high, low, close}], "broker"}."""
+    now = time.time() if now is None else now
+    want = canon(symbol)
+    best = {"bars": [], "broker": None}
+    try:
+        files = sorted(Path(live_dir or LIVE_DIR).glob("*.sec.json"))
+    except OSError:
+        files = []
+    for f in files:
+        try:
+            data = json.loads(f.read_text())
+        except (OSError, ValueError):
+            continue
+        if now - float(data.get("ts") or 0) > STALE_SECONDS:
+            continue
+        rows = (data.get("bars") or {}).get(want) or []
+        if len(rows) > len(best["bars"]):
+            best = {"bars": [{"time": r[0], "open": r[1], "high": r[2], "low": r[3], "close": r[4]} for r in rows],
+                    "broker": data.get("broker")}
     return best

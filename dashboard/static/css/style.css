@@ -2181,3 +2181,11 @@ th[aria-sort="descending"] .tk-sort-icon::before { content: "▼" / ""; }
 .pa-piper .pa-mini { display: flex; align-items: center; gap: 6px; flex: 1 1 420px; }
 .pa-piper .form-control { flex: 1; width: auto; min-width: 0; font-family: var(--font-mono); }
 .pa-err { font-size: 11.5px; color: var(--accent-red); margin-top: 2px; }
+
+/* Live Terminal: custom symbol box + chips */
+.sym-custom { display: inline-flex; gap: 4px; align-items: center; margin-left: 8px; }
+.sym-custom input { width: 150px; font-family: var(--font-mono); text-transform: uppercase; }
+.sym-custom-go { cursor: pointer; }
+.sym-tab.custom { border-style: dashed; }
+.sym-tab.custom .sym-x { margin-left: 4px; opacity: .6; padding: 0 2px; }
+.sym-tab.custom .sym-x:hover { opacity: 1; color: var(--accent-red); }
