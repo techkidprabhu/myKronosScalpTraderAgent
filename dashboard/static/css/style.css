@@ -413,7 +413,7 @@ body {
 /* Chart container */
 #candlestick-chart-container {
   width: 100%;
-  height: 440px;
+  height: calc(440px + var(--study-panes, 0) * 100px);   /* +100px for each indicator panel */
   position: relative;
   border-radius: 6px;
   overflow: hidden;
@@ -2202,3 +2202,16 @@ th[aria-sort="descending"] .tk-sort-icon::before { content: "▼" / ""; }
 .lt-trade .btn { padding: 6px 14px; }
 .lt-trade-note { flex: 1 1 220px; font-size: 11.5px; color: var(--text-muted); }
 @media (max-width: 720px) { .lt-trade-note { flex-basis: 100%; } }
+
+/* Live Terminal: Indicators picker (reuses the .rm-ind look) */
+.lt-ind { display: inline-block; vertical-align: middle; }
+.lt-ind .rm-ind-panel { width: 440px; max-height: 480px; }
+.lt-ind-row { flex-wrap: wrap; row-gap: 4px; }
+.lt-ind .rm-ind-params { flex-wrap: wrap; justify-content: flex-end; }
+.lt-ind .rm-ind-params select { padding: 2px 4px; font-size: 11px; background: var(--bg-card, #0f172a); color: inherit;
+  border: 1px solid var(--border-color); border-radius: 4px; }
+.lt-ind .rm-ind-foot { flex-wrap: wrap; }
+.lt-ind .rm-ind-foot .rm-muted { flex-basis: 100%; font-size: 11px; color: var(--text-secondary); }
+@media (max-width: 720px) {
+  .lt-ind .rm-ind-panel { position: fixed; left: 8px; right: 8px; top: auto; bottom: 72px; width: auto; max-height: 60vh; }
+}

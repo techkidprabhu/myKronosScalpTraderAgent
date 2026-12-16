@@ -38,6 +38,7 @@ from src import indicator_gate
 from src import rules as rules_gate
 from src import version as code_version
 from src.kronos_indicators import indicators as ind_lib
+from dashboard import chart_studies
 from src.brokers.base import size_num
 from src.market import BAR_DURATION, drop_unclosed_bar, market_timezone, trading_day_timezone
 from src import sentiment
@@ -615,6 +616,12 @@ def _chart_overlays(full_df: pd.DataFrame, cfg: dict, timeframe: str, client, li
     }
 
 
+@app.route("/api/chart_studies", methods=["GET"])
+def chart_studies_catalog():
+    """The indicators the Live Terminal's Indicators picker offers, with their settings."""
+    return jsonify({"studies": chart_studies.CATALOG})
+
+
 @app.route("/api/bars", methods=["GET"])
 def get_bars():
     symbol = _symbol_param(request.args)
@@ -629,13 +636,14 @@ def get_bars():
     # Fetch extra history so moving averages and RSI are warmed up on the
     # first visible bar, then trim back to `limit` for display.
     want_overlays = request.args.get("overlays", "1") != "0"
-    fetch_n = min(limit + OVERLAY_WARMUP_BARS, 1000) if want_overlays else limit
+    studies = chart_studies.parse(request.args.get("studies"))       # the Indicators picker's choices
+    fetch_n = min(limit + OVERLAY_WARMUP_BARS, 1000) if (want_overlays or studies) else limit
     try:
         raw_bars = client.get_historical_bars(symbol, timeframe, fetch_n)
         source = (getattr(raw_bars, "attrs", None) or {}).get("source")
         full_df = bars_to_df(raw_bars)
         if full_df.empty:
-            return jsonify({"bars": [], "patterns": [], "overlays": None, "source": source})
+            return jsonify({"bars": [], "patterns": [], "overlays": None, "studies": [], "source": source})
         overlays = None
         if want_overlays:
             try:
@@ -643,6 +651,16 @@ def get_bars():
             except Exception:
                 # An indicator bug must never take the candle chart down.
                 logger.exception("Indicator overlays failed for %s", symbol)
+        study_out = []
+        if studies:
+            try:
+                try:
+                    tz = market_timezone(client.market)
+                except Exception:  # noqa: BLE001
+                    tz = None
+                study_out = chart_studies.compute(studies, full_df, min(limit, len(full_df)), tz)
+            except Exception:
+                logger.exception("Chart indicators failed for %s", symbol)
         df = full_df.tail(limit)
 
         bars_data = []
@@ -681,6 +699,7 @@ def get_bars():
             "bars": bars_data,
             "patterns": pattern_markers,
             "overlays": overlays,
+            "studies": study_out,
             "last_close": float(df["close"].iloc[-1]),
         })
     except _angel_mod.CandlesBlocked as exc:

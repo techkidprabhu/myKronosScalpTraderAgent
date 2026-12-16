@@ -720,6 +720,10 @@
               <label><input type="checkbox" id="ov-rsi"> RSI</label>
               <label data-tip="Support and resistance: prices where the market has turned before. Redrawn from the latest candles on every refresh. Display only." data-tip-name="S/R lines"><input type="checkbox" id="ov-sr"> S/R</label>
             </span>
+            <details class="rm-ind lt-ind" id="lt-ind">
+              <summary title="Pick indicators for this chart and set their lengths and multipliers. Saved in this browser for every symbol. Display only - the agent's trading is unchanged."><span aria-hidden="true">ƒx</span> Indicators <span id="lt-ind-count" class="rm-ind-count"></span></summary>
+              <div class="rm-ind-panel" id="lt-ind-panel" role="group" aria-label="Chart indicators"></div>
+            </details>
             <span id="chart-tf-note" class="chart-tf-note"></span>
             <span id="chart-updated" class="chart-updated"></span>
           </div>
@@ -2095,6 +2099,7 @@
             width: container.clientWidth,
             height: container.clientHeight || 440,
           });
+          if (typeof sizeIndicatorPanes === "function") sizeIndicatorPanes();
         }
       };
       chartFit = fit;
@@ -2568,6 +2573,8 @@
         let url = `/api/bars?symbol=${encodeURIComponent(symbol)}&limit=${chartLimit}`;
         if (tf) url += `&timeframe=${encodeURIComponent(tf)}`;
         if (!overlayPrefs.ma && !overlayPrefs.vwap && !overlayPrefs.rsi && !overlayPrefs.sr) url += "&overlays=0";
+        const studyQuery = ltStudyQuery();
+        if (studyQuery) url += `&studies=${encodeURIComponent(studyQuery)}`;
         const res = await fetch(url);
         const data = await res.json();
         if (seq !== chartRequestSeq) return;  // user switched symbol/timeframe meanwhile
@@ -2616,7 +2623,8 @@
           volumeSeries.setData(volumeData);
         }
         lastOverlays = data.overlays || null;
-        applyOverlays(lastOverlays);
+        lastStudies = data.studies || [];
+        applyChartIndicators();
 
         const symbolChanged = chartBars.length && chartBars._symbol !== symbol;
         chartBars = candleData; chartBars._symbol = symbol;
@@ -2667,7 +2675,8 @@
       chartBars = use.map(b => ({ ...b })); chartBars._symbol = symbol; chartBars._sec = true;
       if (candleSeries) candleSeries.setData(chartBars);
       if (volumeSeries) volumeSeries.setData([]);
-      applyOverlays(null);
+      lastOverlays = null; lastStudies = [];
+      applyChartIndicators();
       patternMarkers = []; if (symbolChanged) tradeMarkers = [];
       applyMarkers();
       if (forecastSeries) { forecastSeries.setData([]); setForecastCone(null, null); }
@@ -8357,7 +8366,7 @@
     function updateIndicatorLegend(ov) {
       const el = document.getElementById("ind-legend");
       if (!el) return;
-      if (!ov) { el.innerHTML = ""; return; }
+      if (!ov) { el.innerHTML = studyLegendParts().join(""); return; }
       const last = arr => (arr && arr.length ? arr[arr.length - 1].value : null);
       const parts = [];
       for (const line of ov.lines || []) {
@@ -8390,7 +8399,193 @@
       }
       if (!g.enabled) parts.push(`<span class="gate-off">Indicator filter off</span>`);
       else if (g.mode === "log") parts.push(`<span class="gate-off">Filter in log-only mode</span>`);
-      el.innerHTML = parts.join("");
+      el.innerHTML = parts.concat(studyLegendParts()).join("");
+    }
+
+    // ---- Indicators picker: any indicator from the agent's library, with its settings ----
+    // The browser keeps the picks (localStorage "chartStudies") and sends them with each
+    // /api/bars request; the server works them out with the agent's own indicator code.
+    let ltCatalog = [], ltStudy = { on: {}, params: {} }, lastStudies = [], studyLayoutKey = "";
+    const studySeries = [];           // every series drawn for the picked indicators
+    const STUDY_PANE_HEIGHT = 100;
+    try { const saved = JSON.parse(lsGet("chartStudies", "{}")) || {}; ltStudy = { on: saved.on || {}, params: saved.params || {} }; } catch (e) {}
+
+    function ltStudySave() { lsSet("chartStudies", JSON.stringify(ltStudy)); }
+    function ltStudyParams(d) {
+      const p = {};
+      d.params.forEach(x => { const v = (ltStudy.params[d.id] || {})[x.key]; p[x.key] = v === undefined ? x.default : v; });
+      return p;
+    }
+    function ltStudyQuery() {
+      if (!ltCatalog.length) {         // the catalogue isn't loaded yet: send what was saved
+        const ids = Object.keys(ltStudy.on).filter(k => ltStudy.on[k]);
+        return ids.length ? JSON.stringify(ids.map(id => ({ id, params: ltStudy.params[id] || {} }))) : "";
+      }
+      const list = ltCatalog.filter(d => ltStudy.on[d.id]).map(d => ({ id: d.id, params: ltStudyParams(d) }));
+      return list.length ? JSON.stringify(list) : "";
+    }
+    function ltStudyCount() {
+      const n = Object.keys(ltStudy.on).filter(k => ltStudy.on[k] && (!ltCatalog.length || ltCatalog.some(d => d.id === k))).length;
+      const el = document.getElementById("lt-ind-count");
+      if (el) el.textContent = n ? `(${n})` : "";
+    }
+    let ltStudyTimer = null;
+    function ltStudyChanged() {
+      ltStudySave(); ltStudyCount();
+      clearTimeout(ltStudyTimer);
+      ltStudyTimer = setTimeout(() => { if (activeSymbol) loadChartData(activeSymbol, { forecast: false }); }, 350);
+    }
+    function ltStudyRenderPicker() {
+      const panel = document.getElementById("lt-ind-panel");
+      if (!panel) return;
+      if (!ltCatalog.length) { panel.innerHTML = `<span class="rm-muted">Loading indicators…</span>`; return; }
+      const field = (d, x) => {
+        const v = ltStudyParams(d)[x.key];
+        if (x.type === "choice") return `<label title="${esc(x.label)}">${esc(x.label)}
+          <select data-ind="${d.id}" data-param="${x.key}">${x.options.map(o => `<option value="${esc(o)}" ${o === v ? "selected" : ""}>${esc(o.toUpperCase ? (x.key === "kind" ? o.toUpperCase() : o) : o)}</option>`).join("")}</select></label>`;
+        return `<label title="${esc(x.label)}">${esc(x.label)}
+          <input type="number" data-ind="${d.id}" data-param="${x.key}" value="${v}" min="${x.min}" max="${x.max}" step="${x.step}" inputmode="decimal"></label>`;
+      };
+      const group = (pane, title) => `<div class="rm-ind-group">${title}</div>` + ltCatalog.filter(d => d.pane === pane).map(d => `
+        <div class="rm-ind-row lt-ind-row">
+          <label><input type="checkbox" data-ind="${d.id}" ${ltStudy.on[d.id] ? "checked" : ""}><i style="background:${d.color}"></i>${esc(d.name)}</label>
+          <span class="rm-ind-params">${d.params.map(x => field(d, x)).join("")}</span>
+        </div>`).join("");
+      panel.innerHTML = group("price", "On the candles") + group("lower", "In a panel below the chart") +
+        `<div class="rm-ind-foot"><button type="button" class="btn btn-sm" id="lt-ind-reset">Reset settings</button>
+         <button type="button" class="btn btn-sm" id="lt-ind-clear">Clear all</button>
+         <span class="rm-muted">Display only. Saved in this browser for every symbol. MAs, VWAP, RSI and S/R next to this button show what the agent's filter uses.</span></div>`;
+      panel.querySelectorAll("input[type=checkbox]").forEach(box => box.addEventListener("change", () => {
+        ltStudy.on[box.dataset.ind] = box.checked; ltStudyChanged();
+      }));
+      panel.querySelectorAll("input[type=number], select").forEach(inp => inp.addEventListener("change", () => {
+        const d = ltCatalog.find(x => x.id === inp.dataset.ind), x = d.params.find(y => y.key === inp.dataset.param);
+        let v = inp.value;
+        if (x.type === "number") {
+          v = Number(v);
+          if (!Number.isFinite(v)) v = x.default;
+          v = Math.min(x.max, Math.max(x.min, x.step < 1 ? Math.round(v / x.step) * x.step : Math.round(v)));
+          v = Number(v.toFixed(4)); inp.value = v;
+        }
+        ltStudy.params[d.id] = { ...(ltStudy.params[d.id] || {}), [x.key]: v };
+        if (!ltStudy.on[d.id]) {          // changing a setting turns the indicator on
+          ltStudy.on[d.id] = true;
+          const box = panel.querySelector(`input[type=checkbox][data-ind="${d.id}"]`);
+          if (box) box.checked = true;
+        }
+        ltStudyChanged();
+      }));
+      document.getElementById("lt-ind-reset").onclick = () => { ltStudy.params = {}; ltStudyRenderPicker(); ltStudyChanged(); };
+      document.getElementById("lt-ind-clear").onclick = () => { ltStudy.on = {}; ltStudyRenderPicker(); ltStudyChanged(); };
+    }
+    async function initStudyPicker() {
+      ltStudyCount();
+      const det = document.getElementById("lt-ind");
+      if (!det) return;
+      ltStudyRenderPicker();
+      try {
+        const r = await fetch("/api/chart_studies", { cache: "no-store" });
+        ltCatalog = ((await r.json()) || {}).studies || [];
+      } catch (e) { ltCatalog = []; }
+      ltStudyRenderPicker(); ltStudyCount();
+      document.addEventListener("click", ev => { if (det.open && !det.contains(ev.target)) det.open = false; });
+    }
+
+    function clearStudySeries() {
+      studySeries.splice(0).forEach(removeSeriesSafe);
+    }
+    function studySeriesOptions(sr, extra = {}) {
+      const L = LightweightCharts.LineStyle;
+      return lineSeriesOptions(sr.color, Object.assign({
+        lineWidth: sr.width || 1,
+        lineStyle: sr.dashed ? L.Dashed : L.Solid,
+        lastValueVisible: !!sr.axisLabel,
+        title: sr.axisLabel ? sr.name : "",
+      }, extra));
+    }
+    function addStudySeries(sr, paneIndex, extra) {
+      if (!chartInstance) return null;
+      if (sr.kind === "histogram") {
+        if (typeof chartInstance.addSeries !== "function" || !LightweightCharts.HistogramSeries) return null;
+        const opts = Object.assign({ color: sr.color, priceLineVisible: false, lastValueVisible: false }, extra || {});
+        return paneIndex ? chartInstance.addSeries(LightweightCharts.HistogramSeries, opts, paneIndex)
+                         : chartInstance.addSeries(LightweightCharts.HistogramSeries, opts);
+      }
+      return addLine(studySeriesOptions(sr, extra), paneIndex);
+    }
+    function studyKey(studies) {
+      return JSON.stringify([!!rsiSeries, (studies || []).map(st => [st.id, st.pane, (st.series || []).map(x => x.kind + x.name)])]);
+    }
+    function applyStudies(studies, rebuild) {
+      if (!chartInstance) return;
+      if (rebuild) clearStudySeries();
+      let next = 0, pane = rsiSeries ? 2 : 1;
+      for (const st of studies || []) {
+        const lower = st.pane === "lower";
+        const paneIndex = lower ? pane++ : 0;
+        (st.series || []).forEach((sr, i) => {
+          let series = studySeries[next];
+          if (!series) {
+            const extra = lower ? { lastValueVisible: i === 0 || sr.kind !== "histogram", title: i === 0 ? st.label : sr.name } : {};
+            if (lower && st.range) extra.autoscaleInfoProvider = () => ({ priceRange: { minValue: st.range[0], maxValue: st.range[1] } });
+            series = addStudySeries(sr, paneIndex, extra);
+            if (!series) return;
+            studySeries[next] = series;
+            if (lower && i === 0) {
+              (st.guides || []).forEach(g => series.createPriceLine({ price: g, color: "rgba(148, 163, 184, 0.45)", lineWidth: 1,
+                lineStyle: LightweightCharts.LineStyle.Dashed, axisLabelVisible: true, title: "" }));
+              try {
+                const panes = chartInstance.panes ? chartInstance.panes() : [];
+                if (panes[paneIndex] && panes[paneIndex].setHeight) panes[paneIndex].setHeight(STUDY_PANE_HEIGHT);
+              } catch (e) {}
+            }
+          }
+          series.setData(sr.data || []);
+          next++;
+        });
+      }
+    }
+    function applyChartIndicators() {
+      // Rebuild the indicator panes when what is drawn changes, so each keeps its own panel.
+      const rsiWanted = !!(overlayPrefs.rsi && lastOverlays && lastOverlays.rsi && lastOverlays.rsi.data && lastOverlays.rsi.data.length);
+      const key = JSON.stringify([rsiWanted, studyKey(lastStudies)]);
+      const rebuild = key !== studyLayoutKey;
+      if (rebuild) clearStudySeries();
+      applyOverlays(lastOverlays);
+      applyStudies(lastStudies, false);
+      studyLayoutKey = key;
+      // the chart grows by a panel's height for each indicator panel, so the candles keep their room
+      const nLower = (lastStudies || []).filter(st => st.pane === "lower" && (st.series || []).length).length;
+      const box = document.getElementById("candlestick-chart-container");
+      if (box) box.style.setProperty("--study-panes", String(nLower));
+      sizeIndicatorPanes();
+    }
+    function sizeIndicatorPanes() {
+      // fixed heights for the indicator panels; the candles get the rest (run again after every resize)
+      try {
+        const panes = chartInstance && chartInstance.panes ? chartInstance.panes() : [];
+        if (panes.length < 2) return;
+        const want = panes.map((pn, i) => i === 0 ? 0 : (i === 1 && rsiSeries ? RSI_PANE_HEIGHT : STUDY_PANE_HEIGHT));
+        const box = document.getElementById("candlestick-chart-container");
+        const total = (box && box.clientHeight) || panes.reduce((t, pn) => t + pn.getHeight(), 0);
+        want[0] = Math.max(120, total - want.reduce((a, b) => a + b, 0));
+        if (panes[0].setStretchFactor) panes.forEach((pn, i) => pn.setStretchFactor(want[i]));   // weights = pixels
+        else panes.forEach((pn, i) => { if (i > 0 && pn.setHeight) pn.setHeight(want[i]); });
+      } catch (e) {}
+      updateIndicatorLegend(lastOverlays);
+    }
+    function studyLegendParts() {
+      const parts = [];
+      for (const st of lastStudies || []) {
+        if (st.error) { parts.push(`<span class="gate-off">${esc(st.label)}: couldn't work it out</span>`); continue; }
+        const vals = (st.series || []).filter(x => x.kind === "line" && x.data && x.data.length && st.id !== "pivots");
+        const show = vals.slice(0, 3).map(x => {
+          const v = x.data[x.data.length - 1].value;
+          return (vals.length > 1 ? `${esc(x.name)} ` : "") + (Math.abs(v) >= 1e5 ? v.toExponential(2) : v.toFixed(2));
+        }).join(" · ");
+        parts.push(`<span><i style="background:${st.color || "#94a3b8"}"></i>${esc(st.label)}${show ? " " + show : ""}</span>`);
+      }
+      return parts;
     }
 
     function initOverlayToggles() {
@@ -8403,7 +8598,7 @@
           overlayPrefs[key] = box.checked;
           lsSet("chartOverlays", JSON.stringify(overlayPrefs));
           // Re-use the data we have; fetch only if overlays weren't requested last time.
-          if (lastOverlays && !wasAllOff) applyOverlays(lastOverlays);
+          if (lastOverlays && !wasAllOff) applyChartIndicators();
           else if (activeSymbol) loadChartData(activeSymbol, { forecast: false });
         });
       }
@@ -8411,6 +8606,7 @@
 
     function initChartControls() {
       initOverlayToggles();
+      initStudyPicker();
       const tfSel = document.getElementById("chart-tf");
       const limSel = document.getElementById("chart-limit");
       const refSel = document.getElementById("chart-refresh");
