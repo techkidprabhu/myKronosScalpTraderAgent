@@ -61,6 +61,231 @@
   let lastSource = null;
   let ticksSeen = 0;
 
+  // ---- Candle pattern labels (engulfing, hammer, shooting star, inside bar) ----
+  // The chart posts its closed candles to /api/chart/patterns, which runs the
+  // agent's own detector (src/patterns.py) - the same labels as the classic
+  // chart, on the latest 10 candles, with no extra broker request. The forming
+  // candle is labelled once it closes.
+  const PAT_PREF = "oac-patterns";
+  let patLayer = null, patSeries = null, patKey = "", patBusy = false, patTimer = null;
+  function patternsOn() { try { return localStorage.getItem(PAT_PREF) !== "0"; } catch (e) { return true; } }
+  function clearPatterns() {
+    if (patLayer) { try { patLayer.setMarkers([]); } catch (e) {} }
+    patKey = "";
+  }
+  async function refreshPatterns(force) {
+    if (!widget || patBusy) return;
+    if (!patternsOn()) { clearPatterns(); return; }
+    let bars;
+    try { bars = widget.chart.primaryBars(); } catch (e) { return; }
+    if (!bars || bars.length < 3) return;
+    const closed = bars.slice(0, -1);
+    const key = `${shownSymbol}|${closed[0].time}|${closed[closed.length - 1].time}|${closed.length}`;
+    if (!force && key === patKey) return;
+    let series;
+    try { series = widget.chart.primarySeries(); } catch (e) { series = null; }
+    if (!series) return;
+    if (series !== patSeries) { patLayer = series.createMarkers(); patSeries = series; }
+    patBusy = true;
+    try {
+      const tail = closed.slice(-40).map(b => ({ time: b.time, open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume || 0 }));
+      const res = await fetch("/api/chart/patterns", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ bars: tail }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      if (!patternsOn()) { clearPatterns(); return; }
+      patLayer.setMarkers((data.patterns || []).map(m => ({
+        time: m.time, position: m.position, shape: m.shape, size: "small", color: m.color, text: m.text,
+      })));
+      patKey = key;
+    } catch (e) {
+      // leave the last labels; the next check tries again
+    } finally {
+      patBusy = false;
+    }
+  }
+  function startPatterns() {
+    if (!patTimer) patTimer = setInterval(() => {
+      if (!card || !card.classList.contains("oac-on")) return;          // the classic chart is showing
+      refreshPatterns(false); refreshOverlays(false); refreshForecast(false);
+    }, 2000);
+    refreshPatterns(true);
+  }
+
+  // ---- The indicator filter's lines (MAs, VWAP, RSI) and S/R levels ----
+  // Worked out on the server from the candles the chart holds (/api/chart/overlays,
+  // the classic chart's own code), redrawn when a candle closes. The MAs / VWAP /
+  // RSI / S/R checkboxes next to the chart switch them, as on the classic chart.
+  const SR_COLOR = { support: "rgba(16, 185, 129, 0.6)", resistance: "rgba(239, 68, 68, 0.6)" };
+  const ovSeries = [];
+  let ovData = null, ovKey = "", ovBusy = false, rsiPane = null;
+  function ovPrefs() {
+    try { if (typeof overlayPrefs === "object" && overlayPrefs) return overlayPrefs; } catch (e) {}
+    return { ma: true, vwap: true, rsi: true, sr: true };
+  }
+  function dropSeries(list) {
+    list.splice(0).forEach(sr => { try { sr.remove(); } catch (e) {} });
+  }
+  function addLine(color, style, paneIndex) {
+    const opts = { style: Object.assign({ color, lineWidth: 1, priceLineVisible: false, lastValueVisible: false }, style || {}) };
+    if (paneIndex != null) opts.paneIndex = paneIndex;
+    return widget.chart.addSeries("line", opts);
+  }
+  function drawOverlays() {
+    if (!widget) return;
+    dropSeries(ovSeries);
+    // Close the RSI panel we opened, so switching RSI off leaves no empty panel.
+    if (rsiPane) {
+      try {
+        const i = widget.chart.panes().indexOf(rsiPane);
+        if (i > 0) widget.chart.removePane(i);
+      } catch (e) {}
+      rsiPane = null;
+    }
+    const ov = ovData;
+    if (!ov) return;
+    const p = ovPrefs();
+    try {
+      for (const line of ov.lines || []) {
+        if (!p[line.group] || !line.data || !line.data.length) continue;
+        const sr = addLine(line.color, { title: line.label });
+        sr.setData(line.data);
+        ovSeries.push(sr);
+      }
+      if (p.sr) {
+        for (const lv of ov.levels || []) {
+          if (lv.from == null || lv.to == null || lv.from >= lv.to) continue;
+          const sr = addLine(SR_COLOR[lv.kind] || "rgba(148, 163, 184, 0.6)", {
+            lineWidth: lv.strength >= 3 ? 2 : 1, lineStyle: lv.strength >= 2 ? "solid" : "dashed",
+            lastValueVisible: true, title: `${lv.kind === "support" ? "S" : "R"} ×${lv.touches}`,
+          });
+          sr.setData([{ time: lv.from, value: lv.price }, { time: lv.to, value: lv.price }]);
+          ovSeries.push(sr);
+        }
+      }
+      const rsi = ov.rsi;
+      if (p.rsi && rsi && rsi.data && rsi.data.length) {
+        let pane = 1;
+        try { pane = widget.chart.panes().length; } catch (e) {}
+        const line = addLine(rsi.color, { lineWidth: 2, lastValueVisible: true, title: `RSI ${rsi.period}` }, pane);
+        line.setData(rsi.data);
+        ovSeries.push(line);
+        try { rsiPane = widget.chart.panes()[pane] || null; } catch (e) { rsiPane = null; }
+        const first = rsi.data[0].time, last = rsi.data[rsi.data.length - 1].time;
+        const guide = (value, color, title) => {
+          const g = addLine(color, { lineStyle: "dashed", lastValueVisible: !!title, title: title || "" }, pane);
+          g.setData([{ time: first, value }, { time: last, value }]);
+          ovSeries.push(g);
+        };
+        if (rsi.upper != null) guide(rsi.upper, "rgba(239, 68, 68, 0.7)", "no BUY above");
+        if (rsi.lower != null) guide(rsi.lower, "rgba(16, 185, 129, 0.7)", "no SELL below");
+        guide(50, "rgba(148, 163, 184, 0.35)", "");
+      }
+    } catch (e) {
+      console.warn("New chart: indicator lines failed", e);
+    }
+  }
+  async function refreshOverlays(force) {
+    if (!widget || ovBusy) return;
+    const p = ovPrefs();
+    if (!p.ma && !p.vwap && !p.rsi && !p.sr) { ovKey = ""; ovData = null; dropSeries(ovSeries); return; }
+    let bars;
+    try { bars = widget.chart.primaryBars(); } catch (e) { return; }
+    if (!bars || bars.length < 3) return;
+    const closed = bars.slice(0, -1);
+    const interval = widget.interval();
+    const key = `${shownSymbol}|${interval}|${closed[0].time}|${closed[closed.length - 1].time}`;
+    if (!force && key === ovKey) return;
+    ovBusy = true;
+    try {
+      const tail = closed.slice(-600).map(b => ({ time: b.time, open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume || 0 }));
+      const res = await fetch("/api/chart/overlays", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ bars: tail, timeframe: TF[interval] || "MIN_5" }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      ovData = data.overlays;
+      ovKey = key;
+      drawOverlays();
+    } catch (e) {
+      // keep the last lines; the next check tries again
+    } finally {
+      ovBusy = false;
+    }
+  }
+
+  // ---- The Kronos forecast path ----
+  // /api/forecast runs the offline model the agent uses, on closed candles, once
+  // per closed candle and symbol - the classic chart's call. The badge in the
+  // panel header shows the same verdict (kronosVerdict in index.html).
+  const KR_PREF = "oac-kronos";
+  const fcSeries = [];
+  let fcKey = "", fcBusy = false, fcRetry = null;
+  function kronosOn() { try { return localStorage.getItem(KR_PREF) !== "0"; } catch (e) { return true; } }
+  function badge(cls, text, tip) { try { if (typeof setKronosBadge === "function") setKronosBadge(cls, text, tip || ""); } catch (e) {} }
+  function clearForecast() { dropSeries(fcSeries); fcKey = ""; }
+  function drawForecast(data, bars) {
+    dropSeries(fcSeries);
+    const pts = (data.forecast_bars || []).map(b => ({ time: b.time, value: b.close }));
+    if (!pts.length) return;
+    const anchor = bars.find(b => b.time === data.based_on_bar);
+    const lead = anchor && anchor.time < pts[0].time ? [{ time: anchor.time, value: anchor.close }] : [];
+    const path = addLine("#a855f7", { lineWidth: 2, lineStyle: "dashed", lastValueVisible: true, title: "Kronos" });
+    path.setData(lead.concat(pts));
+    fcSeries.push(path);
+    for (const edge of ["high", "low"]) {                       // the forecast's range, faint
+      const s2 = addLine("rgba(168, 85, 247, 0.35)", { lineStyle: "dotted" });
+      s2.setData(lead.concat((data.forecast_bars || []).map(b => ({ time: b.time, value: b[edge] }))));
+      fcSeries.push(s2);
+    }
+  }
+  async function refreshForecast(force) {
+    if (!widget || fcBusy) return;
+    if (!kronosOn()) { clearForecast(); return; }
+    const interval = widget.interval();
+    const tf = TF[interval];
+    let bars;
+    try { bars = widget.chart.primaryBars(); } catch (e) { return; }
+    if (!bars || bars.length < 3) return;
+    const lastClosed = bars[bars.length - 2].time;
+    const key = `${shownSymbol}|${interval}|${lastClosed}`;
+    if (!force && key === fcKey) return;
+    if (!tf) { clearForecast(); fcKey = key; return; }
+    const symbol = shownSymbol;
+    fcBusy = true;
+    fcKey = key;
+    badge("purple", "Kronos: forecasting…", "Running the offline Kronos model on the last closed candles");
+    try {
+      const res = await fetch("/api/forecast", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ symbol, timeframe: tf }),
+      });
+      const data = await res.json();
+      if (symbol !== shownSymbol || interval !== widget.interval()) return;     // moved on meanwhile
+      if (res.status === 429) {
+        badge("purple", "Kronos: busy - retrying…", data.error || "");
+        fcKey = "";
+        clearTimeout(fcRetry);
+        fcRetry = setTimeout(() => refreshForecast(true), 15000);
+        return;
+      }
+      if (!res.ok || data.error || !data.forecast_bars || !data.forecast_bars.length) {
+        badge("warning", "Kronos: unavailable", data.error || "No forecast returned");
+        dropSeries(fcSeries);
+        return;
+      }
+      if (!kronosOn()) return;
+      drawForecast(data, bars);
+      try { if (typeof kronosVerdict === "function") kronosVerdict(data); } catch (e) {}
+    } catch (err) {
+      badge("warning", "Kronos: unavailable", String(err));
+    } finally {
+      fcBusy = false;
+    }
+  }
+
   function pref() { try { return localStorage.getItem(PREF) === "1"; } catch (e) { return false; } }
   function setPref(on) { try { localStorage.setItem(PREF, on ? "1" : "0"); } catch (e) {} }
 
@@ -213,6 +438,7 @@
     });
     shownSymbol = symbol;
     applyZone(exchange);
+    startPatterns();
     // A symbol picked in the chart's own search becomes the dashboard's symbol,
     // so the trade bar and the rest of the page always follow the chart.
     widget.on("symbol", ({ symbol: s, exchange: ex }) => {
@@ -271,12 +497,36 @@
     }
   }
 
-  window.oacTerminal = { enabled: pref, show, hide, setEnabled, widget: () => widget, ticks: () => ticksSeen, _split: split, _Feed: ScalpFeed };
+  window.oacTerminal = { patterns: () => (patLayer && patKey ? patKey : ""), enabled: pref, show, hide, setEnabled, widget: () => widget, ticks: () => ticksSeen, _split: split, _Feed: ScalpFeed };
 
   document.addEventListener("DOMContentLoaded", () => {
     const sw = document.getElementById("chart-new");
     if (!sw) return;
     sw.checked = pref();
     sw.addEventListener("change", () => setEnabled(sw.checked));
+    for (const id of ["ov-ma", "ov-vwap", "ov-rsi", "ov-sr"]) {
+      const box = document.getElementById(id);
+      // the classic chart's handler updates overlayPrefs first; then redraw here
+      if (box) box.addEventListener("change", () => setTimeout(() => {
+        const p = ovPrefs();
+        if (!ovData && (p.ma || p.vwap || p.rsi || p.sr)) refreshOverlays(true); else drawOverlays();
+      }, 0));
+    }
+    const kr = document.getElementById("chart-kronos");
+    if (kr) {
+      kr.checked = kronosOn();
+      kr.addEventListener("change", () => {
+        try { localStorage.setItem(KR_PREF, kr.checked ? "1" : "0"); } catch (e) {}
+        if (kr.checked) refreshForecast(true); else clearForecast();
+      });
+    }
+    const pat = document.getElementById("chart-patterns");
+    if (pat) {
+      pat.checked = patternsOn();
+      pat.addEventListener("change", () => {
+        try { localStorage.setItem(PAT_PREF, pat.checked ? "1" : "0"); } catch (e) {}
+        if (pat.checked) refreshPatterns(true); else clearPatterns();
+      });
+    }
   });
 })();

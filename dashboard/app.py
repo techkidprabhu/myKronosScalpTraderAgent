@@ -616,6 +616,95 @@ def _chart_overlays(full_df: pd.DataFrame, cfg: dict, timeframe: str, client, li
     }
 
 
+PATTERN_SCAN_BARS = 10      # the charts label patterns on the latest 10 candles
+
+
+def pattern_markers_for(df: pd.DataFrame, last: int = PATTERN_SCAN_BARS) -> list[dict]:
+    """Chart markers for the agent's candle patterns (src/patterns.py) on the
+    latest `last` candles: the strongest pattern per candle. Display only."""
+    out = []
+    for i in range(max(2, len(df) - last), len(df) + 1):          # as the classic chart always did
+        sub_df = df.iloc[:i]
+        signals = scan(sub_df)
+        if signals:
+            top = max(signals, key=lambda s: s.strength)
+            sell = top.direction == "SELL"
+            out.append({
+                "time": int(sub_df.index[-1].timestamp()),
+                "position": "aboveBar" if sell else "belowBar",
+                "color": "#ef4444" if sell else "#10b981",
+                "shape": "arrowDown" if sell else "arrowUp",
+                "text": f"{top.name} ({top.direction})",
+                "direction": top.direction,
+                "strength": top.strength,
+            })
+    return out
+
+
+PATTERN_POST_MAX = 60
+OVERLAY_POST_MAX = 600       # the 200 MA needs warm-up candles before the first visible one
+
+
+def _posted_bars(rows, cap: int) -> pd.DataFrame | None:
+    """Candles the new chart posts -> a time-indexed frame (None when there are none)."""
+    if not isinstance(rows, list) or not rows:
+        return None
+    clean = []
+    for r in rows[-cap:]:
+        try:
+            clean.append({"time": int(r["time"]), "open": float(r["open"]), "high": float(r["high"]),
+                          "low": float(r["low"]), "close": float(r["close"]),
+                          "volume": float(r.get("volume") or 0)})
+        except (KeyError, TypeError, ValueError, AttributeError):
+            raise BadRequest("each candle needs time, open, high, low and close")
+    df = pd.DataFrame(clean).drop_duplicates("time").sort_values("time")
+    df.index = pd.to_datetime(df.pop("time"), unit="s", utc=True)
+    return df
+
+
+@app.route("/api/chart/overlays", methods=["POST"])
+def chart_overlays_from_bars():
+    """The indicator filter's lines (its MAs, VWAP, RSI) and S/R levels for the
+    new chart, worked out from the candles it already holds - the same code as
+    the classic chart's, with no broker request. Display only."""
+    body = request.get_json(silent=True) or {}
+    df = _posted_bars(body.get("bars") if isinstance(body, dict) else None, OVERLAY_POST_MAX)
+    if df is None or len(df) < 3:
+        return jsonify({"overlays": None})
+    cfg = load_config()
+    timeframe = _timeframe_param(body, cfg.get("timeframe", "HOUR_4"))
+    try:
+        client = get_broker()
+    except Exception:  # noqa: BLE001 - only used for the market's time zone (VWAP sessions)
+        client = None
+    try:
+        return jsonify({"overlays": _chart_overlays(df, cfg, timeframe, client, len(df))})
+    except Exception:
+        logger.exception("Chart overlays failed")
+        return jsonify({"overlays": None, "error": "The indicator lines couldn't be worked out"}), 500
+
+
+@app.route("/api/chart/patterns", methods=["POST"])
+def chart_patterns():
+    """Pattern labels for the new chart, from the candles it already holds:
+    it posts its closed candles, so no broker is asked for anything."""
+    body = request.get_json(silent=True) or {}
+    rows = body.get("bars") if isinstance(body, dict) else None
+    if not isinstance(rows, list) or not rows:
+        return jsonify({"patterns": []})
+    clean = []
+    for r in rows[-PATTERN_POST_MAX:]:
+        try:
+            clean.append({"time": int(r["time"]), "open": float(r["open"]), "high": float(r["high"]),
+                          "low": float(r["low"]), "close": float(r["close"]),
+                          "volume": float(r.get("volume") or 0)})
+        except (KeyError, TypeError, ValueError):
+            raise BadRequest("each candle needs time, open, high, low and close")
+    df = pd.DataFrame(clean).drop_duplicates("time").sort_values("time")
+    df.index = pd.to_datetime(df.pop("time"), unit="s", utc=True)
+    return jsonify({"patterns": pattern_markers_for(df)})
+
+
 # History for the new Live Terminal chart (openalgo-charts). Bars only - no
 # overlays: that chart works out its own indicators in the browser. `before`
 # pages back for scroll-back; `have` is how many bars the chart already holds
@@ -718,23 +807,7 @@ def get_bars():
                 "volume": int(row["volume"]),
             })
 
-        # Scan for patterns in the latest 10 windows
-        pattern_markers = []
-        for i in range(max(2, len(df) - 10), len(df) + 1):
-            sub_df = df.iloc[:i]
-            signals = scan(sub_df)
-            if signals:
-                top_signal = max(signals, key=lambda s: s.strength)
-                bar_ts = int(sub_df.index[-1].timestamp())
-                pattern_markers.append({
-                    "time": bar_ts,
-                    "position": "aboveBar" if top_signal.direction == "SELL" else "belowBar",
-                    "color": "#ef4444" if top_signal.direction == "SELL" else "#10b981",
-                    "shape": "arrowDown" if top_signal.direction == "SELL" else "arrowUp",
-                    "text": f"{top_signal.name} ({top_signal.direction})",
-                    "direction": top_signal.direction,
-                    "strength": top_signal.strength,
-                })
+        pattern_markers = pattern_markers_for(df)
 
         return jsonify({
             "source": source,

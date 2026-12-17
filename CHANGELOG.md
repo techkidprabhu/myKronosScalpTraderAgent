@@ -16,6 +16,22 @@ that heading to the new version and date, and tag the commit
 ## [Unreleased]
 
 ### Added
+- **New chart, step 2: patterns, the filter's lines and the Kronos path.**
+  The new Live Terminal chart now shows what the classic chart did:
+  - **Pattern labels** (engulfing, hammer, shooting star, inside bar) from
+    the agent's own detector on the latest 10 closed candles, with a
+    **Patterns** checkbox.
+  - **The indicator filter's lines**: its MAs, VWAP, RSI (in a panel with
+    the "no BUY above / no SELL below" lines) and S/R levels, switched by the
+    same MAs / VWAP / RSI / S/R checkboxes as the classic chart.
+  - **The Kronos forecast path** with its high-low range, run once per closed
+    candle on the agent's settings, with a **Kronos path** checkbox. The
+    header badge shows the same verdict as on the classic chart.
+  Patterns and lines are worked out from the candles the chart already holds
+  (new `POST /api/chart/patterns` and `/api/chart/overlays`, using the
+  classic chart's code), so they cost no broker request. Display only.
+
+### Added
 - **OpenAlgo as the dashboard's chart history source (optional).** When
   OpenAlgo runs on the same computer, logged in to Angel with the same Angel
   API key, the dashboard can ask it for candles (`/api/v1/history`) instead of

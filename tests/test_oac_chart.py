@@ -80,3 +80,71 @@ def test_the_new_chart_is_off_by_default_and_offers_no_order_entry():
     html = (ROOT / "dashboard" / "templates" / "index.html").read_text()
     assert 'id="chart-new"' in html and 'id="chart-new" checked' not in html
     assert "onOrder" not in js.replace("no order handler", "")
+
+
+def _post(c, bars):
+    return c.post("/api/chart/patterns", json={"bars": bars}, headers=AUTH)
+
+
+def bar(t, o, h, low, c):
+    return {"time": t, "open": o, "high": h, "low": low, "close": c, "volume": 100}
+
+
+def test_pattern_labels_from_the_charts_own_candles(client):  # noqa: F811
+    t0 = 1_797_400_000
+    bars = [bar(t0, 100, 101, 99, 100.5), bar(t0 + 300, 100.5, 101, 99.5, 100.2),
+            bar(t0 + 600, 101, 101.2, 99.8, 100.0),            # red
+            bar(t0 + 900, 99.8, 102.0, 99.7, 101.5)]           # green engulfing it
+    calls = len(client.broker.requested)
+    data = _post(client, bars).get_json()
+    last = data["patterns"][-1]
+    assert last["time"] == t0 + 900 and last["text"] == "bullish_engulfing (BUY)"
+    assert last["shape"] == "arrowUp" and last["position"] == "belowBar"
+    assert len(client.broker.requested) == calls                    # no broker request
+
+
+def test_pattern_endpoint_input_checks(client):  # noqa: F811
+    assert _post(client, []).get_json() == {"patterns": []}
+    assert _post(client, [{"time": 1, "open": "x"}]).status_code == 400
+    assert client.post("/api/chart/patterns", data="nope", headers=AUTH).get_json() == {"patterns": []}
+
+
+def test_new_chart_and_classic_chart_label_the_same_candles(client):  # noqa: F811
+    classic = client.get("/api/bars?symbol=US.AAPL&timeframe=MIN_5&limit=60&overlays=0", headers=AUTH).get_json()
+    again = _post(client, classic["bars"]).get_json()["patterns"]
+    assert [(p["time"], p["text"]) for p in again] == [(p["time"], p["text"]) for p in classic["patterns"]]
+
+
+def test_pattern_switch_only_shows_with_the_new_chart():
+    html = (ROOT / "dashboard" / "templates" / "index.html").read_text()
+    css = (ROOT / "dashboard" / "static" / "css" / "style.css").read_text()
+    assert 'class="oac-only"' in html and 'id="chart-patterns"' in html
+    assert ".chart-card:not(.oac-on) .oac-only" in css
+
+
+def test_overlays_from_the_charts_own_candles(client):  # noqa: F811
+    classic = client.get("/api/bars?symbol=US.AAPL&timeframe=MIN_5&limit=300", headers=AUTH).get_json()
+    calls = len(client.broker.requested)
+    data = client.post("/api/chart/overlays", json={"bars": classic["bars"], "timeframe": "MIN_5"},
+                       headers=AUTH).get_json()
+    ov = data["overlays"]
+    assert len(client.broker.requested) == calls                           # no broker request
+    assert {ln["group"] for ln in ov["lines"]} >= {"ma"}
+    assert ov["rsi"]["period"] == 14 and ov["rsi"]["data"]
+    # the same values the classic chart draws for the candles both see
+    c_fast = {p["time"]: p["value"] for p in next(ln for ln in classic["overlays"]["lines"] if ln["id"] == "ma_fast")["data"]}
+    n_fast = {p["time"]: p["value"] for p in next(ln for ln in ov["lines"] if ln["id"] == "ma_fast")["data"]}
+    common = sorted(set(c_fast) & set(n_fast))[-50:]
+    assert common and all(abs(c_fast[t] - n_fast[t]) < 1e-6 for t in common)
+
+
+def test_overlay_endpoint_input_checks(client):  # noqa: F811
+    assert client.post("/api/chart/overlays", json={"bars": []}, headers=AUTH).get_json() == {"overlays": None}
+    assert client.post("/api/chart/overlays", json={"bars": [{"time": 1}]}, headers=AUTH).status_code == 400
+
+
+def test_new_chart_has_kronos_and_shares_the_verdict():
+    js = (ROOT / "dashboard" / "static" / "js" / "oac_terminal.js").read_text()
+    html = (ROOT / "dashboard" / "templates" / "index.html").read_text()
+    assert 'id="chart-kronos"' in html and "function kronosVerdict(data)" in html
+    assert "/api/forecast" in js and "kronosVerdict" in js and "/api/chart/overlays" in js
