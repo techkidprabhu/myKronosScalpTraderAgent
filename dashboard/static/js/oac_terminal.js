@@ -93,7 +93,9 @@
     lastSource = source || null;
     setNote(source === "yahoo"
       ? "New chart · candles from Yahoo Finance (Angel is refusing history; display only)"
-      : "New chart · history loads once, live ticks build the candles");
+      : source === "openalgo"
+        ? "New chart · history via OpenAlgo, live ticks build the candles"
+        : "New chart · history loads once, live ticks build the candles");
   }
 
   // ---- The data feed the chart calls ------------------------------------

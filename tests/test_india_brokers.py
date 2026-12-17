@@ -30,6 +30,7 @@ def _no_dashboard_fallback(monkeypatch):
     """The dashboard sets angel.FALLBACK_BARS (Yahoo) on import; the agent never has it."""
     import src.brokers.angel as mod
     monkeypatch.setattr(mod, "FALLBACK_BARS", None)
+    monkeypatch.setattr(mod, "PRIMARY_BARS", None)
 
 def test_nse_session_and_holidays():
     assert is_market_open("NSE", datetime(2026, 11, 5, 9, 15, tzinfo=IST))

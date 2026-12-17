@@ -2591,7 +2591,8 @@
         const upd = document.getElementById("chart-updated");
         if (upd) {
           upd.textContent = `Updated ${fmtTime(new Date(), true)}` +
-            (data.source === "yahoo" ? " · candles from Yahoo Finance (Angel is refusing history; display only)" : "");
+            (data.source === "yahoo" ? " · candles from Yahoo Finance (Angel is refusing history; display only)"
+              : data.source === "openalgo" ? " · history via OpenAlgo" : "");
           upd.classList.remove("chart-err");
         }
 

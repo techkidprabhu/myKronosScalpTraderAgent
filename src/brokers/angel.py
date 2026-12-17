@@ -100,6 +100,7 @@ REST_MAX_PER_SEC = 3              # Angel REST calls per second, all clients in 
 THROTTLE_COOLDOWN = 3.0           # after Angel says "access rate", everyone waits this long
 CANDLE_CACHE_SECONDS = 0.0        # the dashboard sets this; the agent never caches candles
 FALLBACK_BARS = None              # dashboard only: (symbol, resolution, n) -> bars when Angel refuses history
+PRIMARY_BARS = None               # dashboard only: asked before Angel; returns bars, or None when not in use
 _pace_lock = threading.Lock()
 _recent: deque = deque()
 _cool_until = 0.0
@@ -520,19 +521,30 @@ class AngelClient(BrokerClient):
                     return got
                 prev = _candle_cache.get(key)
             want = max(n, prev[3] if prev and time.monotonic() < prev[4] else 0)
-            try:
-                df = self._fetch_bars(ex, ts, token, resolution, want)
-                df.attrs["source"] = "angel"
-            except Exception as exc:  # noqa: BLE001
-                if FALLBACK_BARS is None or not (isinstance(exc, CandlesBlocked) or _rate_limited(exc)):
-                    raise
+            df = None
+            if PRIMARY_BARS is not None:           # e.g. a running OpenAlgo on the same Angel key
                 try:
-                    df = FALLBACK_BARS(self._canonical(ex, ts), resolution, want)
-                except Exception as fb:  # noqa: BLE001
-                    raise CandlesBlocked(f"{exc} (Yahoo fallback failed too: {fb})") from exc
-                df.attrs["source"] = "yahoo"
-                df.attrs["note"] = str(exc).split(" - ")[0]
-                logger.info("Angel refused candles for %s %s - drawing them from Yahoo", ts, resolution)
+                    df = PRIMARY_BARS(self._canonical(ex, ts), resolution, want)
+                except Exception as exc:  # noqa: BLE001 - Angel directly, then Yahoo
+                    logger.info("Chart history source failed for %s %s (%s) - asking Angel directly",
+                                ts, resolution, exc)
+                    df = None
+            if df is not None:
+                df.attrs["source"] = df.attrs.get("source") or "openalgo"
+            else:
+                try:
+                    df = self._fetch_bars(ex, ts, token, resolution, want)
+                    df.attrs["source"] = "angel"
+                except Exception as exc:  # noqa: BLE001
+                    if FALLBACK_BARS is None or not (isinstance(exc, CandlesBlocked) or _rate_limited(exc)):
+                        raise
+                    try:
+                        df = FALLBACK_BARS(self._canonical(ex, ts), resolution, want)
+                    except Exception as fb:  # noqa: BLE001
+                        raise CandlesBlocked(f"{exc} (Yahoo fallback failed too: {fb})") from exc
+                    df.attrs["source"] = "yahoo"
+                    df.attrs["note"] = str(exc).split(" - ")[0]
+                    logger.info("Angel refused candles for %s %s - drawing them from Yahoo", ts, resolution)
             hold = max(CANDLE_CACHE_SECONDS, _bar_hold_seconds(resolution))
             with _candle_cache_lock:
                 if len(_candle_cache) > 200:

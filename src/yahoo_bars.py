@@ -18,7 +18,8 @@ from __future__ import annotations
 
 import logging
 import math
-from datetime import datetime, timezone
+import time
+from datetime import datetime, timedelta, timezone
 
 import pandas as pd
 import requests
@@ -36,6 +37,8 @@ HEADERS = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KH
                          "Chrome/126.0 Safari/537.36"}
 TIMEOUT = 10
 _session = None
+LIMITED_PAUSE = 600              # after Yahoo answers 429 everywhere, don't ask again for 10 minutes
+_limited_until = 0.0
 
 
 def _shared_session():
@@ -108,6 +111,10 @@ def get_bars(symbol: str, resolution: str, num_points: int, session=None) -> pd.
     days = min(max_days, max(2, math.ceil(history_window(resolution, num_points).days)))
     rng = f"{days}d" if days < 365 else f"{math.ceil(days / 365)}y"
     params = {"interval": interval, "range": rng, "includePrePost": "false"}
+    global _limited_until
+    if time.monotonic() < _limited_until:
+        until = datetime.now() + timedelta(seconds=_limited_until - time.monotonic())
+        raise YahooError(f"Yahoo is limiting this computer's requests - not asking again until {until:%H:%M}")
     http = session or _shared_session()
     data, problems = None, []
     # query1, then Yahoo's cookie + query1 again, then query2: scripts without Yahoo's cookie are often
@@ -131,6 +138,8 @@ def get_bars(symbol: str, resolution: str, num_points: int, session=None) -> pd.
         problems.append(f"{host}: {_what_came_back(r)}")
         data = None
     if data is None:
+        if problems and all("HTTP 429" in p for p in problems):   # Yahoo is limiting us: leave it alone
+            _limited_until = time.monotonic() + LIMITED_PAUSE
         raise YahooError(f"Yahoo didn't answer for {symbol} ({'; '.join(problems)})")
     res = ((data or {}).get("chart") or {}).get("result") or []
     if not res:
