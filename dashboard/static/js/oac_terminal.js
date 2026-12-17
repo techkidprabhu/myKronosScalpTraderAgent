@@ -437,6 +437,10 @@
       persist: "scalp-live-terminal",
     });
     shownSymbol = symbol;
+    // Drag in every direction, as on OpenAlgo's own Trading page: the widget
+    // starts with mouse drags horizontal only. A vertical drag turns the price
+    // axis's auto-fit off; the auto-fit button at the bottom right turns it back on.
+    try { widget.chart.setNavigationOptions({ mousePan: "both" }); } catch (e) {}
     applyZone(exchange);
     startPatterns();
     // A symbol picked in the chart's own search becomes the dashboard's symbol,

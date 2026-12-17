@@ -15,6 +15,12 @@ that heading to the new version and date, and tag the commit
 
 ## [Unreleased]
 
+### Fixed
+- **The new chart drags in every direction.** The ready-made widget limited
+  mouse drags to left and right; the chart now pans up and down too, as on
+  OpenAlgo's own Trading page. A vertical drag turns the price axis's
+  auto-fit off; the auto-fit button at the bottom right turns it back on.
+
 ### Added
 - **New chart, step 2: patterns, the filter's lines and the Kronos path.**
   The new Live Terminal chart now shows what the classic chart did:

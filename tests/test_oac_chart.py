@@ -148,3 +148,8 @@ def test_new_chart_has_kronos_and_shares_the_verdict():
     html = (ROOT / "dashboard" / "templates" / "index.html").read_text()
     assert 'id="chart-kronos"' in html and "function kronosVerdict(data)" in html
     assert "/api/forecast" in js and "kronosVerdict" in js and "/api/chart/overlays" in js
+
+
+def test_new_chart_drags_in_every_direction():
+    js = (ROOT / "dashboard" / "static" / "js" / "oac_terminal.js").read_text()
+    assert 'setNavigationOptions({ mousePan: "both" })' in js
