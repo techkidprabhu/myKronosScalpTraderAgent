@@ -2,8 +2,12 @@
  * New Live Terminal chart (step 1 of the OpenAlgo port): openalgo-charts 2.7.5,
  * Apache-2.0, vendored in /static/vendor/openalgo-charts (LICENSE + NOTICE there).
  *
- * Display only. The widget gets no order handler, so it offers no order entry;
- * the trade bar under the chart is unchanged and still asks you to confirm.
+ * Orders (step 3): the Buy / Sell panel on the chart and the right-click menu's
+ * "Buy market" / "Sell market" open the dashboard's confirm card - the trade
+ * bar's own path to /api/manual_order, with PAPER or LIVE on it. Nothing is sent
+ * without that confirm. Market only: our order path has no limit or stop entry,
+ * so the menu greys those rows out. The open position, the agent's stop and
+ * target are drawn read-only; the position's close button opens the Close confirm.
  *
  * Data comes from our own endpoints through ScalpFeed:
  *   history  -> /api/chart/bars (broker, with the Yahoo display fallback for NSE)
@@ -109,6 +113,8 @@
     if (!patTimer) patTimer = setInterval(() => {
       if (!card || !card.classList.contains("oac-on")) return;          // the classic chart is showing
       keepFreePan();
+      syncBuySell();
+      syncTradeLines();
       refreshPatterns(false); refreshOverlays(false); refreshForecast(false);
     }, 2000);
     refreshPatterns(true);
@@ -297,6 +303,112 @@
     }
   }
 
+  // ---- Orders from the chart ----
+  // Market orders only, no modify or cancel from the chart: the menu greys out
+  // the rest with the library's own note.
+  const CHART_ORDER_CAPS = { place: true, modify: false, cancel: false, orderTypes: ["MARKET"] };
+  function tell(msg) { try { if (typeof showToast === "function") showToast(msg); } catch (e) {} }
+  function onChartOrder(order) {
+    if (!order) return;
+    if (order.type && order.type !== "MARKET") {
+      tell("Only market orders can be sent from the chart. The agent adds the stop and target once it fills.");
+      return;
+    }
+    if (order.side !== "BUY" && order.side !== "SELL") return;
+    if (typeof ltTrade !== "function") { tell("Order entry isn't available on this page"); return; }
+    // Open the confirm card once the click is over: the chart reports a press
+    // before the browser's click lands, and a click on the card's backdrop
+    // cancels it - so opening it at once made it vanish. Nothing is sent before
+    // you confirm.
+    setTimeout(() => ltTrade(order.side, { fromChart: true }), 0);
+  }
+
+  let buySell = null, clickOff = null;
+  function chartQty() {
+    const el = document.getElementById("lt-qty");
+    const v = el && el.value.trim();
+    try { return v || String(typeof manualDefaultQty !== "undefined" ? manualDefaultQty : 1); } catch (e) { return v || "1"; }
+  }
+  function attachBuySell() {
+    const C = window.OpenAlgoCharts;
+    if (!widget || !C || !C.BuySellButtons) return;
+    try {
+      buySell = new C.BuySellButtons({ id: "trade", position: "top-left", margin: { x: 8, y: 30 }, qty: chartQty(), scale: 0.85 });
+      widget.chart.addPrimitive(buySell, 0);
+      clickOff = widget.chart.subscribeClick(id => {
+        if (id === "trade:buy") onChartOrder({ side: "BUY", type: "MARKET" });
+        else if (id === "trade:sell") onChartOrder({ side: "SELL", type: "MARKET" });
+        else if (id === "trade:qty") {
+          const el = document.getElementById("lt-qty");
+          if (el) { el.focus(); el.select(); }
+        }
+      });
+      widget.chart.on("trading:position_close", () => {
+        const pos = posFor(shownSymbol);
+        if (pos && typeof openManualConfirm === "function") setTimeout(() => openManualConfirm("CLOSE", null, { pos }), 0);
+      });
+    } catch (e) {
+      console.warn("New chart: Buy/Sell panel unavailable", e);
+    }
+  }
+  function syncBuySell() {
+    if (!buySell) return;
+    try {
+      buySell.setQty(chartQty());
+      const bars = widget.chart.primaryBars();
+      let px = bars && bars.length ? bars[bars.length - 1].close : null;
+      try { if (lastTick && lastTick.symbol === shownSymbol && lastTick.price > 0) px = lastTick.price; } catch (e) {}
+      if (px) buySell.setMark(px);
+    } catch (e) {}
+  }
+
+  // ---- Your position on the chart: entry, the agent's stop and target (read-only) ----
+  let tradeKey = "";
+  function posFor(sym) {
+    try {
+      return (lastPositions || []).find(p => p.symbol === sym && p.state !== "missing_at_broker") || null;
+    } catch (e) { return null; }
+  }
+  function money(v) {
+    if (v == null || !Number.isFinite(Number(v))) return undefined;
+    const n = Number(v);
+    return `${n >= 0 ? "+" : ""}${n.toFixed(2)}`;
+  }
+  function syncTradeLines() {
+    if (!widget) return;
+    let tr;
+    try { tr = widget.chart.trading; } catch (e) { return; }
+    if (!tr) return;
+    const pos = posFor(shownSymbol);
+    const positions = [], orders = [];
+    if (pos && pos.quantity) {
+      const long = pos.side === "LONG";
+      const exit = long ? "sell" : "buy";
+      const size = Number(pos.quantity);
+      if (pos.state === "pending_entry") {
+        if (pos.avg_cost) orders.push({ id: "entry", type: "limit", side: long ? "buy" : "sell", price: Number(pos.avg_cost), size, readOnly: true });
+      } else if (pos.avg_cost) {
+        positions.push({ id: "pos", side: long ? "long" : "short", entryPrice: Number(pos.avg_cost), size,
+                         pnlText: money(pos.unrealized_pnl), readOnly: false });
+      }
+      if (pos.stop) orders.push({ id: "sl", type: "stop", side: exit, price: Number(pos.stop), size, parentId: "pos",
+                                  bracketRole: "sl", readOnly: true, lineStyle: pos.trail_active ? "dashed" : "solid" });
+      if (pos.target) orders.push({ id: "tp", type: "limit", side: exit, price: Number(pos.target), size, parentId: "pos",
+                                    bracketRole: "tp", readOnly: true });
+    }
+    const key = JSON.stringify([shownSymbol, positions.map(p => [p.side, p.entryPrice, p.size]), orders.map(o => [o.id, o.price, o.size])]);
+    try {
+      if (key !== tradeKey) {
+        tr.syncState({ positions, orders, trades: [] });
+        tradeKey = key;
+      } else if (positions.length && positions[0].pnlText) {
+        tr.updatePositionPnl("pos", positions[0].pnlText);
+      }
+    } catch (e) {
+      console.warn("New chart: position lines failed", e);
+    }
+  }
+
   function pref() { try { return localStorage.getItem(PREF) === "1"; } catch (e) { return false; } }
   function setPref(on) { try { localStorage.setItem(PREF, on ? "1" : "0"); } catch (e) {} }
 
@@ -446,6 +558,8 @@
       theme: themeName(),
       mobile: "auto",
       persist: "scalp-live-terminal",
+      onOrder: onChartOrder,                  // right-click "Buy market" / "Sell market" -> the confirm card
+      tradingCapabilities: CHART_ORDER_CAPS,
     });
     shownSymbol = symbol;
     // Drag in every direction, as on OpenAlgo's own Trading page. The widget
@@ -457,6 +571,7 @@
     // at the bottom right turns it back on.
     keepFreePan();
     Promise.resolve(widget.ready).then(keepFreePan, keepFreePan);
+    attachBuySell();
     applyZone(exchange);
     startPatterns();
     // A symbol picked in the chart's own search becomes the dashboard's symbol,

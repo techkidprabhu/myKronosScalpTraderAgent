@@ -75,11 +75,24 @@ def test_licence_and_notice_ship_with_the_library():
     assert "openalgo-charts" in (ROOT / "THIRD_PARTY_NOTICES.md").read_text()
 
 
-def test_the_new_chart_is_off_by_default_and_offers_no_order_entry():
-    js = (ROOT / "dashboard" / "static" / "js" / "oac_terminal.js").read_text()
+def test_the_new_chart_is_off_by_default():
     html = (ROOT / "dashboard" / "templates" / "index.html").read_text()
     assert 'id="chart-new"' in html and 'id="chart-new" checked' not in html
-    assert "onOrder" not in js.replace("no order handler", "")
+
+
+def test_chart_orders_go_through_the_confirm_card_market_only():
+    js = (ROOT / "dashboard" / "static" / "js" / "oac_terminal.js").read_text()
+    html = (ROOT / "dashboard" / "templates" / "index.html").read_text()
+    # every chart order path ends in ltTrade -> openManualConfirm; nothing posts an order directly
+    code = "\n".join(ln for ln in js.splitlines() if not ln.strip().startswith(("*", "/*", "//")))
+    assert "manual_order" not in code
+    assert 'orderTypes: ["MARKET"]' in js and "modify: false" in js and "cancel: false" in js
+    assert "setTimeout(() => ltTrade(order.side, { fromChart: true }), 0)" in js
+    assert "function ltTrade(action, opts = {})" in html
+    # stop and target lines can't be dragged
+    assert js.count("readOnly: true") >= 3
+    # the confirm card names the account
+    assert "LIVE account: real money." in html and "Paper account" in html
 
 
 def _post(c, bars):
