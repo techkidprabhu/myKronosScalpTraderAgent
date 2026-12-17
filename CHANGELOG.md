@@ -16,6 +16,13 @@ that heading to the new version and date, and tag the commit
 ## [Unreleased]
 
 ### Fixed
+- **Every-direction drag survives the chart's saved settings.** The new chart
+  restores the state it saved in the browser shortly after it starts; records
+  written before openalgo-charts 2.6.3 include the old horizontal-only drag and
+  put it back (seen in Firefox). The chart now sets every-direction drag again
+  once the restore is done, after a symbol change, and on its 2-second check.
+
+### Fixed
 - **Dashboard updates load straight away.** The page links its stylesheets and
   scripts with the file's modified time (`?v=...`), so after `git pull` and a
   restart the browser fetches the new files instead of a cached copy. Before,

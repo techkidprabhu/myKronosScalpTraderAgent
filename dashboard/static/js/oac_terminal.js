@@ -108,6 +108,7 @@
   function startPatterns() {
     if (!patTimer) patTimer = setInterval(() => {
       if (!card || !card.classList.contains("oac-on")) return;          // the classic chart is showing
+      keepFreePan();
       refreshPatterns(false); refreshOverlays(false); refreshForecast(false);
     }, 2000);
     refreshPatterns(true);
@@ -286,6 +287,16 @@
     }
   }
 
+  function keepFreePan() {
+    if (!widget) return;
+    try {
+      const nav = widget.chart.navigationOptions();
+      if (!nav || nav.mousePan !== "both") widget.chart.setNavigationOptions({ mousePan: "both" });
+    } catch (e) {
+      try { widget.chart.setNavigationOptions({ mousePan: "both" }); } catch (e2) {}
+    }
+  }
+
   function pref() { try { return localStorage.getItem(PREF) === "1"; } catch (e) { return false; } }
   function setPref(on) { try { localStorage.setItem(PREF, on ? "1" : "0"); } catch (e) {} }
 
@@ -437,10 +448,15 @@
       persist: "scalp-live-terminal",
     });
     shownSymbol = symbol;
-    // Drag in every direction, as on OpenAlgo's own Trading page: the widget
-    // starts with mouse drags horizontal only. A vertical drag turns the price
-    // axis's auto-fit off; the auto-fit button at the bottom right turns it back on.
-    try { widget.chart.setNavigationOptions({ mousePan: "both" }); } catch (e) {}
+    // Drag in every direction, as on OpenAlgo's own Trading page. The widget
+    // starts with mouse drags horizontal only, and then restores the chart state
+    // it saved in this browser - records from before library 2.6.3 store every
+    // navigation option, the horizontal-only drag included - so set it now,
+    // again once the restore is done (widget.ready), and keep it on the timer.
+    // A vertical drag turns the price axis's auto-fit off; the auto-fit button
+    // at the bottom right turns it back on.
+    keepFreePan();
+    Promise.resolve(widget.ready).then(keepFreePan, keepFreePan);
     applyZone(exchange);
     startPatterns();
     // A symbol picked in the chart's own search becomes the dashboard's symbol,
@@ -468,6 +484,7 @@
         const { symbol: sym, exchange } = split(symbol);
         widget.setSymbol(sym, exchange);
         applyZone(exchange);
+        keepFreePan();
       }
       if (lastSource === null) noteSource(null);
     } catch (err) {

@@ -153,6 +153,7 @@ def test_new_chart_has_kronos_and_shares_the_verdict():
 def test_new_chart_drags_in_every_direction():
     js = (ROOT / "dashboard" / "static" / "js" / "oac_terminal.js").read_text()
     assert 'setNavigationOptions({ mousePan: "both" })' in js
+    assert "Promise.resolve(widget.ready).then(keepFreePan, keepFreePan)" in js
 
 
 def test_page_links_carry_a_version_so_updates_load(client):  # noqa: F811
