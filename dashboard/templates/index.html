@@ -2776,7 +2776,7 @@
       const { px } = ltPrice(sym);
       document.getElementById("lt-trade-px").textContent = px ? fmtPrice(px) : "";
     }
-    function ltTrade(action) {
+    function ltTrade(action, opts = {}) {
       const sym = chartSymbol || activeSymbol;
       if (!sym) { showToast("Pick a symbol first"); return; }
       if (action === "CLOSE") {
@@ -2793,6 +2793,7 @@
       if (typeof isCustom === "function" && isCustom(sym))
         notes.push("This is a custom symbol the agent isn't watching: once filled, it manages it like any position.");
       if (ltPos(sym)) notes.push(`<span style="color:var(--accent-amber, #f59e0b)">You already have a position in ${esc(sym)}.</span>`);
+      if (opts.fromChart) notes.push("Sent from the chart. Market order only.");
       openManualConfirm(action, null, { symbol: sym, qty, notes });
     }
     setInterval(() => {
@@ -3141,13 +3142,18 @@
       }
       if (from && from.notes) lines.push(...from.notes);
       manualPending = { action, symbol, quantity: qty };
+      // Say which account this goes to: paper (demo / simulate / sandbox) or real money.
+      const sandbox = LAST_STATUS && LAST_STATUS.broker ? LAST_STATUS.broker.sandbox : undefined;
+      const mode = sandbox === true ? "PAPER" : sandbox === false ? "LIVE" : "";
+      if (mode === "LIVE") lines.push('<span style="color:var(--accent-red, #ef4444)"><b>LIVE account: real money.</b></span>');
+      else if (mode === "PAPER") lines.push("<b>Paper account</b>: no real money.");
       document.getElementById("manual-modal-title").textContent =
-        action === "CLOSE" ? `Close ${symbol}?` : `${action === "BUY" ? "Buy" : "Sell / short"} ${symbol}?`;
+        (action === "CLOSE" ? `Close ${symbol}?` : `${action === "BUY" ? "Buy" : "Sell / short"} ${symbol}?`) + (mode ? ` · ${mode}` : "");
       document.getElementById("manual-modal-body").innerHTML = lines.filter(Boolean).map(l => `<p>${l}</p>`).join("");
       const go = document.getElementById("manual-modal-go");
       go.className = `btn ${action === "BUY" ? "btn-buy" : "btn-sell"}`;
       go.disabled = false;
-      go.textContent = action === "CLOSE" ? "Close position" : `Place ${action}`;
+      go.textContent = (action === "CLOSE" ? "Close position" : `Place ${action}`) + (mode ? ` · ${mode}` : "");
       document.getElementById("manual-modal").showModal();   // focus lands on Cancel
     }
 

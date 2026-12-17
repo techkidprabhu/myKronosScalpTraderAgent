@@ -15,6 +15,22 @@ that heading to the new version and date, and tag the commit
 
 ## [Unreleased]
 
+### Added
+- **New chart, step 3: orders from the chart, your position on it.**
+  - A **Buy / Sell panel** on the chart (top left) shows the trade bar's
+    quantity and the last price. A click opens the usual confirm card.
+  - The right-click menu's **Buy market / Sell market** does the same.
+  - Market orders only, as the trade bar sends them. The agent places the
+    order with your configured order type and adds stop, target and trailing
+    stop once it fills. No limit or stop entries, no modify or cancel from
+    the chart.
+  - The open position is drawn with its live P&L, plus the agent's **stop**
+    (dashed while trailing) and **target**, all read-only. The ✕ on the
+    position opens the Close confirm.
+  - **PAPER / LIVE on every manual-order confirm** (the trade bar's and
+    Positions tab's too): in the title, on the button, and a line saying
+    "Paper account: no real money" or "LIVE account: real money".
+
 ### Fixed
 - **Every-direction drag survives the chart's saved settings.** The new chart
   restores the state it saved in the browser shortly after it starts; records
