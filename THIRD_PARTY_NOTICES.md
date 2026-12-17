@@ -27,3 +27,12 @@ https://github.com/heysanjeevv/market-lab, under the MIT licence:
     LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
     OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
     SOFTWARE.
+
+## OpenAlgo Charts
+`dashboard/static/vendor/openalgo-charts/` holds the unmodified classic-script
+build of **openalgo-charts** 2.7.5 (https://github.com/marketcalls/openalgo-charts,
+npm `openalgo-charts`), the chart engine behind the Live Terminal's "New chart".
+Copyright 2026 OpenAlgo, licensed under the Apache License, Version 2.0. The
+full licence text (`LICENSE`) and the project's `NOTICE` file are kept beside
+the library files. No code from the OpenAlgo application itself (AGPL-3.0) is
+included in this repository.

@@ -29,6 +29,7 @@
     })();
   </script>
   <script src="/static/js/lightweight-charts.js"></script>
+  <script src="/static/js/oac_terminal.js"></script>
 </head>
 <body>
 
@@ -682,7 +683,8 @@
 
           <!-- Chart view controls: change only what the chart shows, never what the agent trades -->
           <div class="chart-controls">
-            <label>Candles
+            <label class="chart-new-toggle" title="The OpenAlgo chart: 113 indicators, 90 drawing tools, range buttons, replay and smooth pan and zoom. History loads once, live ticks build the candles. Display only - the trade bar below is unchanged. Switch off for the classic chart with the Kronos path and pattern markers."><input type="checkbox" id="chart-new"> New chart</label>
+            <label class="oac-hide">Candles
               <select id="chart-tf" class="chart-select" data-tip="Chart-only timeframe. The agent keeps trading on the timeframe in config.yaml." data-tip-name="chart timeframe">
                 <option value="">Agent setting</option>
                 <option value="SEC_1">1 sec (live ticks)</option>
@@ -695,7 +697,7 @@
                 <option value="DAY">1 day</option>
               </select>
             </label>
-            <label>Show
+            <label class="oac-hide">Show
               <select id="chart-limit" class="chart-select">
                 <option value="50">50 bars</option>
                 <option value="80">80 bars</option>
@@ -704,7 +706,7 @@
                 <option value="500">500 bars</option>
               </select>
             </label>
-            <label>Refresh
+            <label class="oac-hide">Refresh
               <select id="chart-refresh" class="chart-select" data-tip="Reloads candles only. The Kronos forecast reruns when you change symbol or timeframe." data-tip-name="chart refresh">
                 <option value="0">Off</option>
                 <option value="30">30 s</option>
@@ -714,13 +716,13 @@
             </label>
             <label class="chart-live-toggle" data-tip="Moves the last candle with every price change the agent receives (IG stream, Angel One WebSocket, moomoo OpenD quote push), about twice a second. Display only - trading is unchanged. Turning it on applies to every open dashboard." data-tip-name="live ticks"><input type="checkbox" id="chart-live"> Live ticks</label>
             <span id="chart-live-state" class="chart-live-state" aria-live="polite"></span>
-            <span class="chart-overlay-toggles" title="Indicator overlays - the same MA type and periods the indicator filter uses (config.yaml -> indicators)">
+            <span class="chart-overlay-toggles oac-hide" title="Indicator overlays - the same MA type and periods the indicator filter uses (config.yaml -> indicators)">
               <label><input type="checkbox" id="ov-ma"> MAs</label>
               <label><input type="checkbox" id="ov-vwap"> VWAP</label>
               <label><input type="checkbox" id="ov-rsi"> RSI</label>
               <label data-tip="Support and resistance: prices where the market has turned before. Redrawn from the latest candles on every refresh. Display only." data-tip-name="S/R lines"><input type="checkbox" id="ov-sr"> S/R</label>
             </span>
-            <details class="rm-ind lt-ind" id="lt-ind">
+            <details class="rm-ind lt-ind oac-hide" id="lt-ind">
               <summary title="Pick indicators for this chart and set their lengths and multipliers. Saved in this browser for every symbol. Display only - the agent's trading is unchanged."><span aria-hidden="true">ƒx</span> Indicators <span id="lt-ind-count" class="rm-ind-count"></span></summary>
               <div class="rm-ind-panel" id="lt-ind-panel" role="group" aria-label="Chart indicators"></div>
             </details>
@@ -739,6 +741,7 @@
           <div id="ind-legend" class="ind-legend"></div>
 
           <div id="candlestick-chart-container"></div>
+          <div id="oac-terminal" class="oac-terminal" hidden></div>
 
           <div class="chart-legend">
             <div class="legend-item">
@@ -2564,6 +2567,8 @@
     }
 
     async function loadChartData(symbol, opts = {}) {
+      // The new chart (static/js/oac_terminal.js) loads its own history and follows live ticks.
+      if (window.oacTerminal && oacTerminal.enabled()) { oacTerminal.show(symbol, effectiveChartTimeframe()); return; }
       const { forecast = true, fit = false } = opts;
       const seq = ++chartRequestSeq;
       const tf = effectiveChartTimeframe();

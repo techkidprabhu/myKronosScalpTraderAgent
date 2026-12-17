@@ -2215,3 +2215,15 @@ th[aria-sort="descending"] .tk-sort-icon::before { content: "▼" / ""; }
 @media (max-width: 720px) {
   .lt-ind .rm-ind-panel { position: fixed; left: 8px; right: 8px; top: auto; bottom: 72px; width: auto; max-height: 60vh; }
 }
+
+/* New Live Terminal chart (openalgo-charts): hides the classic chart and its controls */
+.chart-new-toggle { font-weight: 600; }
+.chart-card.oac-on #candlestick-chart-container,
+.chart-card.oac-on #ind-legend,
+.chart-card.oac-on .chart-legend,
+.chart-card.oac-on .oac-hide { display: none !important; }
+.oac-terminal { width: 100%; height: 620px; position: relative; border-radius: 6px; overflow: hidden; }
+.chart-card.chart-fs .oac-terminal { flex: 1 1 auto; height: auto; min-height: 0; }
+.oac-msg { padding: 24px; color: var(--text-secondary); }
+.oac-err { color: var(--accent-red, #ef4444); }
+@media (max-width: 720px) { .oac-terminal { height: 520px; } }
