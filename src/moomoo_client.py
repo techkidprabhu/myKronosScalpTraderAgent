@@ -478,13 +478,18 @@ class MoomooClient(BrokerClient):
             "order_time": row.get("create_time"),
         }
 
-    def get_open_positions(self) -> list[dict]:
-        data = _check(*self.trade_ctx.position_list_query(**self._acc), "position_list_query")
+    def get_open_positions(self, refresh: bool = False) -> list[dict]:
+        """Positions from OpenD's cache, or straight from the server with
+        refresh=True (10 such queries / 30 s per account - the dashboard asks
+        for it only just after a manual order, when the cache can lag a fill)."""
+        kw = {"refresh_cache": True} if refresh else {}
+        data = _check(*self.trade_ctx.position_list_query(**kw, **self._acc), "position_list_query")
         return [self._position_record(r) for _, r in data.iterrows()]
 
-    def get_open_orders(self) -> list[dict]:
+    def get_open_orders(self, refresh: bool = False) -> list[dict]:
+        kw = {"refresh_cache": True} if refresh else {}
         data = _check(*self.trade_ctx.order_list_query(
-            status_filter_list=list(ACTIVE_STATUSES), **self._acc), "order_list_query")
+            status_filter_list=list(ACTIVE_STATUSES), **kw, **self._acc), "order_list_query")
         return [self._order_record(r) for _, r in data.iterrows()]
 
     def get_account_summary(self) -> dict:
