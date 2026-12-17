@@ -162,5 +162,5 @@ def test_manual_order_refused_when_no_agent_runs(client, live):  # noqa: F811
 def test_live_terminal_has_the_trade_bar():
     from pathlib import Path
     html = (Path(__file__).resolve().parent.parent / "dashboard" / "templates" / "index.html").read_text()
-    assert 'id="lt-trade"' in html and "function ltTrade(action)" in html
+    assert 'id="lt-trade"' in html and "function ltTrade(action, opts = {})" in html
     assert "openManualConfirm(action, null, { symbol: sym, qty, notes })" in html   # same confirm + endpoint
