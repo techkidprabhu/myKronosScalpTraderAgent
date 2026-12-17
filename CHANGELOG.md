@@ -15,6 +15,16 @@ that heading to the new version and date, and tag the commit
 
 ## [Unreleased]
 
+### Fixed
+- **A close (or fill) from the dashboard shows without a page reload.** After
+  a manual order finished, the dashboard still read positions from caches:
+  its own (10 s) and moomoo OpenD's (`refresh_cache=False`), which can lag a
+  fill on a paper account, so a closed position stayed on the chart and in
+  Positions until a reload. For 90 s after a manual order finishes, the
+  dashboard now asks the broker directly (moomoo: `refresh_cache=True`), at
+  most once every 5 s to stay well within moomoo's 10 queries / 30 s. The
+  agent's own position reads are unchanged.
+
 ### Added
 - **New chart, step 3: orders from the chart, your position on it.**
   - A **Buy / Sell panel** on the chart (top left) shows the trade bar's

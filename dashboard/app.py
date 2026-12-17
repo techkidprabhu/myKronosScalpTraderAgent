@@ -1,6 +1,7 @@
 import argparse
 import ipaddress
 import html
+import inspect
 import json
 import logging
 import os
@@ -1089,20 +1090,55 @@ def _mirror() -> dict | None:
     return m if time.time() - float(m.get("ts") or 0) <= MIRROR_MAX_AGE else None
 
 
-def _broker_snapshot(client):
-    """(positions, working orders) straight from moomoo OpenD, cached briefly."""
+FRESH_AFTER_MANUAL_SECONDS = 90   # after a manual order finishes, read the broker itself for this long
+FRESH_MIN_GAP_SECONDS = 5         # moomoo allows 10 uncached position/order queries per 30 s
+
+
+def _accepts_refresh(method) -> bool:
+    try:
+        return "refresh" in inspect.signature(method).parameters
+    except (TypeError, ValueError):
+        return False
+
+
+def _broker_snapshot(client, fresh: bool = False):
+    """(positions, working orders) from the broker, cached briefly.
+
+    fresh=True skips the dashboard's cache, and for brokers that keep their
+    own (moomoo OpenD) asks the server directly - used just after a manual
+    order, so a close or fill shows without a page reload. At most once per
+    FRESH_MIN_GAP_SECONDS; in between, the cache answers as usual."""
     with _broker_cache_lock:
         now = time.time()
-        cache = _broker_cache.setdefault(current_spec().name, {"ts": 0.0, "data": None})
-        if cache["data"] is not None and now - cache["ts"] < _cache_seconds("broker", BROKER_CACHE_SECONDS):
+        cache = _broker_cache.setdefault(current_spec().name, {"ts": 0.0, "data": None, "fresh_ts": 0.0})
+        fresh = fresh and now - cache.get("fresh_ts", 0.0) >= FRESH_MIN_GAP_SECONDS
+        if not fresh and cache["data"] is not None and now - cache["ts"] < _cache_seconds("broker", BROKER_CACHE_SECONDS):
             return cache["data"]
         m = _mirror()
         if m is not None:
             return m.get("positions") or [], m.get("orders") or []
-        positions = client.get_open_positions()
-        orders = client.get_open_orders()
+        if fresh and _accepts_refresh(client.get_open_positions):
+            positions = client.get_open_positions(refresh=True)
+            orders = (client.get_open_orders(refresh=True) if _accepts_refresh(client.get_open_orders)
+                      else client.get_open_orders())
+        else:
+            positions = client.get_open_positions()
+            orders = client.get_open_orders()
         cache.update(ts=now, data=(positions, orders))
+        if fresh:
+            cache["fresh_ts"] = now
         return positions, orders
+
+
+def _manual_order_just_finished(conn) -> bool:
+    """A manual order (from the trade bar, the chart or Positions) finished
+    in the last FRESH_AFTER_MANUAL_SECONDS: the broker's cache may still show
+    the position as it was."""
+    try:
+        row = conn.execute("SELECT MAX(done_ts) FROM manual_orders WHERE status IN ('done', 'failed')").fetchone()
+    except sqlite3.Error:
+        return False
+    return bool(row and row[0] and time.time() - float(row[0]) < FRESH_AFTER_MANUAL_SECONDS)
 
 
 _quote_cache: dict = {}    # broker name -> {base symbol: (fetched_at, price)}
@@ -1251,10 +1287,12 @@ def get_positions():
     is flagged - nothing is moving a stop or target for it."""
     cfg = load_config()
     base = base_symbol
+    fresh = False
     try:
         conn = get_db()
         rows = [dict(r) for r in conn.execute(
             "SELECT * FROM positions WHERE status IN ('pending_entry', 'open')")]
+        fresh = _manual_order_just_finished(conn)
         conn.close()
     except sqlite3.Error:
         rows = []
@@ -1269,7 +1307,7 @@ def get_positions():
         broker_error = _not_connected()
     else:
         try:
-            broker_positions, broker_orders = _broker_snapshot(client)
+            broker_positions, broker_orders = _broker_snapshot(client, fresh=fresh)
         except Exception as exc:
             logger.exception("Broker position/order query failed")
             broker_error = str(exc)
