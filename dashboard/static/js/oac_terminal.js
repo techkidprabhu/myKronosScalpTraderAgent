@@ -16,6 +16,11 @@
  *               interval (and on scroll-back), never on a timer.
  *
  * The library and its ~1.7 MB of script load only when the switch is turned on.
+ *
+ * One chart per screen: makeChart(cfg) builds an instance, used twice -
+ * window.oacTerminal (Live Terminal) and window.oacRiskModel (the Risk Model's
+ * Live market view, which adds its draggable risk levels through
+ * widget().chart.addPriceLine). Both share the library and the New chart switch.
  */
 (function () {
   "use strict";
@@ -49,16 +54,23 @@
     if (ZONE[exchange]) return ZONE[exchange];
     try { return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"; } catch (e) { return "UTC"; }
   }
+  const SESSION_ANCHOR = { NSE: 3 * 3600 + 45 * 60, BSE: 3 * 3600 + 45 * 60, US: 14 * 3600 + 30 * 60 };
+  let loading = null;                 // the library loads once for every chart on the page
+  const PAT_PREF = "oac-patterns", KR_PREF = "oac-kronos";
+  function patternsOn() { try { return localStorage.getItem(PAT_PREF) !== "0"; } catch (e) { return true; } }
+  function kronosOn() { try { return localStorage.getItem(KR_PREF) !== "0"; } catch (e) { return true; } }
+  function pref() { try { return localStorage.getItem(PREF) === "1"; } catch (e) { return false; } }
+  function setPref(on) { try { localStorage.setItem(PREF, on ? "1" : "0"); } catch (e) {} }
+
+  function makeChart(cfg) {
   let shownZone = null;
   function applyZone(exchange) {
     const z = zoneFor(exchange);
     if (!widget || z === shownZone) return;
     try { widget.chart.setTimezone(z); shownZone = z; } catch (e) {}
   }
-  const SESSION_ANCHOR = { NSE: 3 * 3600 + 45 * 60, BSE: 3 * 3600 + 45 * 60, US: 14 * 3600 + 30 * 60 };
-
-  let loading = null;
   let widget = null;
+  let building = null;
   let shownSymbol = null;
   let card = null;
   let box = null;
@@ -70,9 +82,7 @@
   // agent's own detector (src/patterns.py) - the same labels as the classic
   // chart, on the latest 10 candles, with no extra broker request. The forming
   // candle is labelled once it closes.
-  const PAT_PREF = "oac-patterns";
   let patLayer = null, patSeries = null, patKey = "", patBusy = false, patTimer = null;
-  function patternsOn() { try { return localStorage.getItem(PAT_PREF) !== "0"; } catch (e) { return true; } }
   function clearPatterns() {
     if (patLayer) { try { patLayer.setMarkers([]); } catch (e) {} }
     patKey = "";
@@ -111,11 +121,13 @@
   }
   function startPatterns() {
     if (!patTimer) patTimer = setInterval(() => {
-      if (!card || !card.classList.contains("oac-on")) return;          // the classic chart is showing
+      // only while this chart is on screen (classic chart, other tab or hidden page: skip)
+      if (!card || !card.classList.contains("oac-on") || !box || box.hidden || document.hidden || box.offsetParent === null) return;
       keepFreePan();
       syncBuySell();
       syncTradeLines();
       refreshPatterns(false); refreshOverlays(false); refreshForecast(false);
+      if (cfg.onTimer) { try { cfg.onTimer(api); } catch (e) { console.warn("New chart timer", e); } }
     }, 2000);
     refreshPatterns(true);
   }
@@ -227,11 +239,9 @@
   // /api/forecast runs the offline model the agent uses, on closed candles, once
   // per closed candle and symbol - the classic chart's call. The badge in the
   // panel header shows the same verdict (kronosVerdict in index.html).
-  const KR_PREF = "oac-kronos";
   const fcSeries = [];
   let fcKey = "", fcBusy = false, fcRetry = null;
-  function kronosOn() { try { return localStorage.getItem(KR_PREF) !== "0"; } catch (e) { return true; } }
-  function badge(cls, text, tip) { try { if (typeof setKronosBadge === "function") setKronosBadge(cls, text, tip || ""); } catch (e) {} }
+  function badge(cls, text, tip) { if (!cfg.kronosBadge) return; try { if (typeof setKronosBadge === "function") setKronosBadge(cls, text, tip || ""); } catch (e) {} }
   function clearForecast() { dropSeries(fcSeries); fcKey = ""; }
   function drawForecast(data, bars) {
     dropSeries(fcSeries);
@@ -285,7 +295,7 @@
       }
       if (!kronosOn()) return;
       drawForecast(data, bars);
-      try { if (typeof kronosVerdict === "function") kronosVerdict(data); } catch (e) {}
+      if (cfg.kronosBadge) { try { if (typeof kronosVerdict === "function") kronosVerdict(data); } catch (e) {} }
     } catch (err) {
       badge("warning", "Kronos: unavailable", String(err));
     } finally {
@@ -315,18 +325,18 @@
       return;
     }
     if (order.side !== "BUY" && order.side !== "SELL") return;
-    if (typeof ltTrade !== "function") { tell("Order entry isn't available on this page"); return; }
+    if (typeof cfg.trade !== "function") { tell("Order entry isn't available on this page"); return; }
     // Open the confirm card once the click is over: the chart reports a press
     // before the browser's click lands, and a click on the card's backdrop
     // cancels it - so opening it at once made it vanish. Nothing is sent before
     // you confirm.
-    setTimeout(() => ltTrade(order.side, { fromChart: true }), 0);
+    setTimeout(() => cfg.trade(order.side), 0);
   }
 
   let buySell = null, clickOff = null;
   function chartQty() {
-    const el = document.getElementById("lt-qty");
-    const v = el && el.value.trim();
+    const el = document.getElementById(cfg.qtyId);
+    const v = el && (el.value.trim() || (el.placeholder || "").trim());
     try { return v || String(typeof manualDefaultQty !== "undefined" ? manualDefaultQty : 1); } catch (e) { return v || "1"; }
   }
   function attachBuySell() {
@@ -339,7 +349,7 @@
         if (id === "trade:buy") onChartOrder({ side: "BUY", type: "MARKET" });
         else if (id === "trade:sell") onChartOrder({ side: "SELL", type: "MARKET" });
         else if (id === "trade:qty") {
-          const el = document.getElementById("lt-qty");
+          const el = document.getElementById(cfg.qtyId);
           if (el) { el.focus(); el.select(); }
         }
       });
@@ -357,7 +367,8 @@
       buySell.setQty(chartQty());
       const bars = widget.chart.primaryBars();
       let px = bars && bars.length ? bars[bars.length - 1].close : null;
-      try { if (lastTick && lastTick.symbol === shownSymbol && lastTick.price > 0) px = lastTick.price; } catch (e) {}
+      const lt = cfg.lastTick ? cfg.lastTick() : null;
+      if (lt && lt.symbol === shownSymbol && lt.price > 0) px = lt.price;
       if (px) buySell.setMark(px);
     } catch (e) {}
   }
@@ -375,7 +386,7 @@
     return `${n >= 0 ? "+" : ""}${n.toFixed(2)}`;
   }
   function syncTradeLines() {
-    if (!widget) return;
+    if (!widget || !cfg.tradeLines) return;
     let tr;
     try { tr = widget.chart.trading; } catch (e) { return; }
     if (!tr) return;
@@ -409,9 +420,6 @@
     }
   }
 
-  function pref() { try { return localStorage.getItem(PREF) === "1"; } catch (e) { return false; } }
-  function setPref(on) { try { localStorage.setItem(PREF, on ? "1" : "0"); } catch (e) {} }
-
   function split(full) {
     const i = full.indexOf(".");
     if (i > 0 && EXCHANGES.has(full.slice(0, i))) return { exchange: full.slice(0, i), symbol: full.slice(i + 1) };
@@ -434,7 +442,7 @@
   }
 
   function setNote(text) {
-    const el = document.getElementById("chart-updated");
+    const el = document.getElementById(cfg.noteId);
     if (el) el.textContent = text;
   }
   function noteSource(source) {
@@ -540,8 +548,8 @@
 
   // ---- Show / hide -------------------------------------------------------
   function elements() {
-    card = card || document.getElementById("chart-card");
-    box = box || document.getElementById("oac-terminal");
+    card = card || document.getElementById(cfg.cardId);
+    box = box || document.getElementById(cfg.boxId);
     return card && box;
   }
 
@@ -557,7 +565,7 @@
       intervals: Object.keys(TF),
       theme: themeName(),
       mobile: "auto",
-      persist: "scalp-live-terminal",
+      persist: cfg.persist,
       onOrder: onChartOrder,                  // right-click "Buy market" / "Sell market" -> the confirm card
       tradingCapabilities: CHART_ORDER_CAPS,
     });
@@ -581,8 +589,9 @@
       if (full === shownSymbol) return;
       shownSymbol = full;
       applyZone(ex);
-      if (typeof activeSymbol !== "undefined" && activeSymbol !== full && typeof selectSymbol === "function") selectSymbol(full);
+      if (cfg.onSymbol) cfg.onSymbol(full);
     });
+    if (cfg.onBuilt) Promise.resolve(widget.ready).then(() => cfg.onBuilt(api), () => cfg.onBuilt(api));
   }
 
   async function show(symbol, timeframe) {
@@ -591,9 +600,11 @@
     box.hidden = false;
     try {
       if (!widget) {
+        if (building) return building;
         box.textContent = "";
         setNote("New chart · loading…");
-        await build(symbol, timeframe);
+        building = build(symbol, timeframe);
+        try { await building; } finally { building = null; }
       } else if (symbol !== shownSymbol) {
         shownSymbol = symbol;
         const { symbol: sym, exchange } = split(symbol);
@@ -621,48 +632,81 @@
 
   function setEnabled(on) {
     setPref(on);
-    const sw = document.getElementById("chart-new");
-    if (sw) sw.checked = on;
-    if (on) {
-      const sym = typeof activeSymbol !== "undefined" ? activeSymbol : null;
-      const tf = typeof effectiveChartTimeframe === "function" ? effectiveChartTimeframe() : "";
-      show(sym, tf);
-    } else {
-      hide();
-      try { if (typeof activeSymbol !== "undefined" && activeSymbol && typeof loadChartData === "function") loadChartData(activeSymbol, { fit: true }); } catch (e) {}
-    }
+    if (cfg.onSwitch) cfg.onSwitch(on);
   }
 
-  window.oacTerminal = { patterns: () => (patLayer && patKey ? patKey : ""), enabled: pref, show, hide, setEnabled, widget: () => widget, ticks: () => ticksSeen, _split: split, _Feed: ScalpFeed };
+  const api = { patterns: () => (patLayer && patKey ? patKey : ""), enabled: pref, show, hide, setEnabled,
+                widget: () => widget, symbol: () => shownSymbol,
+                overlaysChanged: () => { const p = ovPrefs(); if (!ovData && (p.ma || p.vwap || p.rsi || p.sr)) refreshOverlays(true); else drawOverlays(); },
+                kronosChanged: on => { if (on) refreshForecast(true); else clearForecast(); },
+                patternsChanged: on => { if (on) refreshPatterns(true); else clearPatterns(); }, ticks: () => ticksSeen, _split: split, _Feed: ScalpFeed };
+  return api;
+  }   // makeChart
 
+  // ---- Live Terminal --------------------------------------------------------
+  window.oacTerminal = makeChart({
+    cardId: "chart-card", boxId: "oac-terminal", noteId: "chart-updated", persist: "scalp-live-terminal",
+    qtyId: "lt-qty", kronosBadge: true, tradeLines: true,
+    lastTick: () => { try { return lastTick; } catch (e) { return null; } },
+    trade: side => ltTrade(side, { fromChart: true }),
+    onSymbol: full => {
+      if (typeof activeSymbol !== "undefined" && activeSymbol !== full && typeof selectSymbol === "function") selectSymbol(full);
+    },
+    onSwitch: on => {
+      const sw = document.getElementById("chart-new");
+      if (sw) sw.checked = on;
+      if (on) {
+        const sym = typeof activeSymbol !== "undefined" ? activeSymbol : null;
+        const tf = typeof effectiveChartTimeframe === "function" ? effectiveChartTimeframe() : "";
+        window.oacTerminal.show(sym, tf);
+      } else {
+        window.oacTerminal.hide();
+        try { if (typeof activeSymbol !== "undefined" && activeSymbol && typeof loadChartData === "function") loadChartData(activeSymbol, { fit: true }); } catch (e) {}
+      }
+      try { if (typeof rmNewChartSwitched === "function") rmNewChartSwitched(on); } catch (e) {}
+    },
+  });
+
+  // ---- Risk Model (Live market view) -----------------------------------------
+  // Same chart and switch; the Risk Model draws its draggable levels on top
+  // (rmOacLevels in index.html) and its Buy / Sell go to the Risk Model's own
+  // confirm path (rmTrade), with your saved stop and target.
+  window.oacRiskModel = makeChart({
+    cardId: "rm-chart-wrap", boxId: "rm-oac", noteId: "rm-oac-note", persist: "scalp-risk-model",
+    qtyId: "rm-qty", kronosBadge: false, tradeLines: true,
+    lastTick: () => { try { return RM.live.lastTick; } catch (e) { return null; } },
+    trade: side => rmTrade(side),
+    onSymbol: full => { try { if (typeof rmChartSymbol === "function") rmChartSymbol(full); } catch (e) {} },
+    onBuilt: () => { try { if (typeof rmSync === "function") rmSync(); } catch (e) {} },
+    onTimer: () => { try { if (typeof rmOacTimer === "function") rmOacTimer(); } catch (e) {} },
+  });
+
+  // Both charts share the switches: the Live Terminal's MAs / VWAP / RSI / S/R
+  // boxes, and the Patterns and Kronos path boxes (one copy on each screen).
+  const CHARTS = [window.oacTerminal, window.oacRiskModel];
   document.addEventListener("DOMContentLoaded", () => {
     const sw = document.getElementById("chart-new");
-    if (!sw) return;
-    sw.checked = pref();
-    sw.addEventListener("change", () => setEnabled(sw.checked));
+    if (sw) {
+      sw.checked = pref();
+      sw.addEventListener("change", () => window.oacTerminal.setEnabled(sw.checked));
+    }
     for (const id of ["ov-ma", "ov-vwap", "ov-rsi", "ov-sr"]) {
       const box = document.getElementById(id);
       // the classic chart's handler updates overlayPrefs first; then redraw here
-      if (box) box.addEventListener("change", () => setTimeout(() => {
-        const p = ovPrefs();
-        if (!ovData && (p.ma || p.vwap || p.rsi || p.sr)) refreshOverlays(true); else drawOverlays();
-      }, 0));
+      if (box) box.addEventListener("change", () => setTimeout(() => CHARTS.forEach(c => c.overlaysChanged()), 0));
     }
-    const kr = document.getElementById("chart-kronos");
-    if (kr) {
-      kr.checked = kronosOn();
-      kr.addEventListener("change", () => {
-        try { localStorage.setItem(KR_PREF, kr.checked ? "1" : "0"); } catch (e) {}
-        if (kr.checked) refreshForecast(true); else clearForecast();
+    const pair = (ids, key, on) => {
+      const boxes = ids.map(i => document.getElementById(i)).filter(Boolean);
+      boxes.forEach(b => {
+        b.checked = on();
+        b.addEventListener("change", () => {
+          try { localStorage.setItem(key, b.checked ? "1" : "0"); } catch (e) {}
+          boxes.forEach(o => { o.checked = b.checked; });
+          CHARTS.forEach(c => (key === KR_PREF ? c.kronosChanged(b.checked) : c.patternsChanged(b.checked)));
+        });
       });
-    }
-    const pat = document.getElementById("chart-patterns");
-    if (pat) {
-      pat.checked = patternsOn();
-      pat.addEventListener("change", () => {
-        try { localStorage.setItem(PAT_PREF, pat.checked ? "1" : "0"); } catch (e) {}
-        if (pat.checked) refreshPatterns(true); else clearPatterns();
-      });
-    }
+    };
+    pair(["chart-kronos", "rm-chart-kronos"], KR_PREF, kronosOn);
+    pair(["chart-patterns", "rm-chart-patterns"], PAT_PREF, patternsOn);
   });
 })();

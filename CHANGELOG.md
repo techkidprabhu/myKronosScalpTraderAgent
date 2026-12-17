@@ -16,6 +16,19 @@ that heading to the new version and date, and tag the commit
 ## [Unreleased]
 
 ### Added
+- **Risk Model uses the new chart** in Live market view (same New chart switch as the Live
+  Terminal): pan and zoom in every direction, any timeframe, the chart's Indicators menu and
+  drawing tools, OpenAlgo history, pattern labels, Kronos path, the Buy / Sell panel (through the
+  Risk Model's confirm with your saved settings) and your position with the agent's stop / target.
+  Your settings' target, stop and trailing start are lines you drag on the candles; a drag only
+  changes the page's unsaved values. Example view keeps the step-by-step drawing.
+- Dragging the stop or target with the previous-candle stop on now sets its buffer and R.
+
+### Changed
+- `oac_terminal.js` builds charts from one factory (`makeChart`), used by the Live Terminal and the
+  Risk Model; a chart only refreshes patterns / overlays / Kronos while it is on screen.
+
+### Added
 - **Previous-candle stop** (`risk.stop_from_prev_candle`, off by default): the stop goes at the
   last closed candle's low (BUY) / high (SELL) on the agent's timeframe, with an optional
   `prev_candle_buffer_pct`, and the target at `prev_candle_target_r` (default 3) x that distance.

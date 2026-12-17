@@ -2228,3 +2228,10 @@ th[aria-sort="descending"] .tk-sort-icon::before { content: "▼" / ""; }
 .oac-msg { padding: 24px; color: var(--text-secondary); }
 .oac-err { color: var(--accent-red, #ef4444); }
 @media (max-width: 720px) { .oac-terminal { height: 520px; } }
+/* Risk Model: the same chart in Live market view */
+.rm-oac { height: 520px; margin-top: 6px; }
+.rm-oac-head { font-size: 12px; color: var(--text-secondary); padding: 6px 2px 0; line-height: 1.5; }
+.rm-oac-note { font-size: 11px; padding: 4px 2px 0; min-height: 0; }
+.rm-oac-ctl { display: inline-flex; gap: 10px; align-items: center; font-size: 12px; }
+.rm-oac-ctl label { display: inline-flex; gap: 4px; align-items: center; cursor: pointer; white-space: nowrap; }
+@media (max-width: 720px) { .rm-oac { height: 440px; } }
