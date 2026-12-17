@@ -46,6 +46,15 @@ class RiskConfig:
     atr_period: int = 14
     # Target as R x the stop distance (2.0 = 2R); wins over pct / points.
     target_r_multiple: float | None = None
+    # Stop at the previous candle: the low of the last closed candle on the
+    # agent's timeframe for a BUY (its high for a SELL), minus/plus an
+    # optional buffer (% of price); target = prev_candle_target_r x that stop
+    # distance. Wins over the ATR / % / points stop and the R / % / points
+    # target. After the fill the stop stays at the candle's level and the
+    # target is set again from the fill.
+    stop_from_prev_candle: bool = False
+    prev_candle_target_r: float = 3.0
+    prev_candle_buffer_pct: float = 0.0
     # Refuse a stop closer than this % of the price - too tight to survive
     # the spread and normal noise (the day-trader skill uses 0.05).
     min_stop_pct: float | None = None
@@ -86,7 +95,7 @@ class RiskConfig:
     def plans_distances(self) -> bool:
         """Stop / target are fixed at signal time (ATR or R based), so the
         bracket keeps those distances when re-anchored to the fill."""
-        return bool(self.stop_atr_multiple) or bool(self.target_r_multiple)
+        return bool(self.stop_atr_multiple) or bool(self.target_r_multiple) or bool(self.stop_from_prev_candle)
 
 
 @dataclass
@@ -348,10 +357,30 @@ class RiskManager:
             target = stop * c.target_r_multiple
         return stop, target
 
+    def prev_candle_levels(self, direction: str, entry: float, candle_low: float,
+                           candle_high: float) -> tuple[float, float, float] | str:
+        """(stop level, stop distance, target distance) for the previous-candle
+        rule, or the reason it can't apply here (the price is already past
+        the candle's low / high)."""
+        c = self.config
+        buf = entry * (c.prev_candle_buffer_pct or 0.0) / 100
+        if direction == "BUY":
+            level = float(candle_low) - buf
+            dist = entry - level
+            side = "low"
+        else:
+            level = float(candle_high) + buf
+            dist = level - entry
+            side = "high"
+        if not dist > 0:
+            return (f"the previous candle's {side} ({level:g}) is not "
+                    f"{'below' if direction == 'BUY' else 'above'} the entry ({entry:g})")
+        return level, dist, dist * float(c.prev_candle_target_r or 3.0)
+
     def plan_entry(self, price: float, default_quantity: int, *, atr: float | None = None,
                    account: dict | None = None, open_risk: float = 0.0,
                    stop_distance: float | None = None, target_distance: float | None = None,
-                   spec: dict | None = None) -> EntryPlan:
+                   spec: dict | None = None, rule: str | None = None) -> EntryPlan:
         """Size the trade and run the trade-level checks: stop distance,
         reward:risk, risk-based quantity and the daily cap including open
         risk. With every day-trader rule off this returns the configured
@@ -366,9 +395,9 @@ class RiskManager:
         stop_d, target_d = (float(stop_distance), float(target_distance)) if fixed \
             else self.bracket_distances(price, atr)
         details = {"price": round(price, 6), "atr": round(atr, 6) if atr else None,
-                   "stop_rule": "skill" if fixed else
+                   "stop_rule": (rule or "skill") if fixed else
                    ("atr" if (c.stop_atr_multiple and atr) else "pct" if c.stop_loss_pct else "points"),
-                   "target_rule": "skill" if fixed else
+                   "target_rule": (rule or "skill") if fixed else
                    ("R" if c.target_r_multiple else "pct" if c.take_profit_pct else "points")}
 
         def deny(reason: str, **kw) -> EntryPlan:

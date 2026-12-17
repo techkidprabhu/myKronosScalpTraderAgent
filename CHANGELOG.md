@@ -15,6 +15,16 @@ that heading to the new version and date, and tag the commit
 
 ## [Unreleased]
 
+### Added
+- **Previous-candle stop** (`risk.stop_from_prev_candle`, off by default): the stop goes at the
+  last closed candle's low (BUY) / high (SELL) on the agent's timeframe, with an optional
+  `prev_candle_buffer_pct`, and the target at `prev_candle_target_r` (default 3) x that distance.
+  It replaces the ATR / % / points stop and target, and sizing still follows `max_loss_per_trade`.
+  After the fill the stop stays at the candle's level and the target is recomputed from the fill.
+  A signal whose price is already past the candle is skipped; a manual order falls back to the usual
+  stop and says so. Settable globally or per broker in the Config tab and the Risk Model, which
+  previews it on the live candles.
+
 ### Fixed
 - **A close (or fill) from the dashboard shows without a page reload.** After
   a manual order finished, the dashboard still read positions from caches:

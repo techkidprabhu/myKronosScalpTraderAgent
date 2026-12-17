@@ -517,7 +517,12 @@ class SymbolWorker:
             self.reporter.report_rejected(self.symbol, signal.name, f"risk: {risk_reason}")
             return
 
-        plan = self._plan(float(last_close), self.quantity, df, **(ctx.get("plan_fixed") or {}))
+        fixed = ctx.get("plan_fixed") or {}
+        prev = None if fixed else self._prev_candle_fixed(df, signal.direction, float(last_close))
+        if isinstance(prev, str):
+            plan = EntryPlan(False, prev, details={"stop_rule": "prev_candle"})
+        else:
+            plan = self._plan(float(last_close), self.quantity, df, **(prev or fixed))
         self.audit_log.log_snapshot(self.symbol, float(last_close), "risk_plan", {
             "allowed": plan.allowed, "reason": plan.reason, "quantity": plan.quantity,
             "sized_by": plan.sized_by, "max_loss": round(plan.max_loss, 2),
@@ -689,6 +694,27 @@ class SymbolWorker:
         except Exception:
             logger.exception("Session clock unavailable for %s", self.symbol)
             return None
+
+    def _prev_candle_fixed(self, df: pd.DataFrame | None, direction: str, entry: float):
+        """risk.stop_from_prev_candle: the fixed stop / target distances from the
+        last closed candle (its low for a BUY, its high for a SELL), None when
+        the rule is off, or why it can't apply (a string)."""
+        cfg = self.risk_manager.config
+        if not cfg.stop_from_prev_candle:
+            return None
+        try:
+            if df is None:
+                df = drop_unclosed_bar(bars_to_df(self.broker.get_historical_bars(
+                    self.symbol, self.timeframe, 5)), self.timeframe)
+            last = df.iloc[-1]
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("Previous candle unavailable for %s", self.symbol)
+            return f"previous-candle stop: no closed candle available ({exc})"
+        got = self.risk_manager.prev_candle_levels(direction, float(entry), float(last["low"]), float(last["high"]))
+        if isinstance(got, str):
+            return f"previous-candle stop: {got}"
+        _, stop_d, target_d = got
+        return {"stop_distance": stop_d, "target_distance": target_d, "rule": "prev_candle"}
 
     def _atr(self, df: pd.DataFrame | None) -> float | None:
         cfg = self.risk_manager.config
@@ -936,6 +962,15 @@ class SymbolWorker:
         price = float(self.broker.get_current_price(self.symbol))
         round_price = self.broker.round_price
         stop_points, limit_points = self.risk_manager.bracket_distances(price, self._atr(None))
+        stop_note = ""
+        prev = self._prev_candle_fixed(None, direction, price)
+        if isinstance(prev, dict):
+            stop_points, limit_points = prev["stop_distance"], prev["target_distance"]
+            stop_note = " (stop at the previous candle)"
+        elif isinstance(prev, str):
+            # The price is already past the candle: use the usual stop rather than refuse your order.
+            logger.info("%s manual %s: %s - using the usual stop", self.symbol, direction, prev)
+            stop_note = " (usual stop: price is past the previous candle)"
         sign = 1 if direction == "BUY" else -1
         stop_price = round_price(price - sign * stop_points)
         limit_price = round_price(price + sign * limit_points)
@@ -961,7 +996,7 @@ class SymbolWorker:
         kind = f"LIMIT @ {entry_limit_price}" if entry_limit_price else "MARKET"
         self.reporter.send(
             f"🖐 <b>Manual {esc(direction)}</b> <code>{esc(self.symbol)}</code> x{quantity} ({kind})\n"
-            f"SL: {stop_price}  TP: {limit_price} (re-anchored to the fill)"
+            f"SL: {stop_price}  TP: {limit_price}{stop_note} (re-anchored to the fill)"
         )
         return f"{direction} {quantity} submitted ({kind}), order {entry_id}"
 
@@ -1080,6 +1115,17 @@ class SymbolWorker:
         sign = 1 if pos["direction"] == "BUY" else -1
         stop_price = self.broker.round_price(fill_price - sign * stop_points)
         target_price = self.broker.round_price(fill_price + sign * limit_points)
+        cfg = self.risk_manager.config
+        if cfg.stop_from_prev_candle and pos.get("initial_stop") is not None:
+            # The stop stays at the candle's low / high; the target is R x the
+            # distance from the actual fill. If the fill went past the candle,
+            # the planned distance (above) is kept instead.
+            level = float(pos["initial_stop"])
+            dist = (float(fill_price) - level) * sign
+            if dist > 0:
+                stop_price = self.broker.round_price(level)
+                target_price = self.broker.round_price(
+                    float(fill_price) + sign * dist * float(cfg.prev_candle_target_r or 3.0))
         trade = self._skill_trade()
         if trade is not None:
             # Skill trades keep the setup's own levels (below the breakout
