@@ -684,6 +684,8 @@
           <!-- Chart view controls: change only what the chart shows, never what the agent trades -->
           <div class="chart-controls">
             <label class="chart-new-toggle" title="The OpenAlgo chart: 113 indicators, 90 drawing tools, range buttons, replay and smooth pan and zoom. History loads once, live ticks build the candles. Display only - the trade bar below is unchanged. Switch off for the classic chart with the Kronos path and pattern markers."><input type="checkbox" id="chart-new"> New chart</label>
+            <label class="oac-only" title="Label candle patterns on the new chart: engulfing, hammer, shooting star and inside bar, from the agent's own detector, on the latest 10 closed candles. Display only."><input type="checkbox" id="chart-patterns" checked> Patterns</label>
+            <label class="oac-only" title="Draw the offline Kronos model's forecast for the next candles on the new chart, with its high-low range. It runs once per closed candle, on the agent's own settings, like the classic chart. Display only."><input type="checkbox" id="chart-kronos" checked> Kronos path</label>
             <label class="oac-hide">Candles
               <select id="chart-tf" class="chart-select" data-tip="Chart-only timeframe. The agent keeps trading on the timeframe in config.yaml." data-tip-name="chart timeframe">
                 <option value="">Agent setting</option>
@@ -716,7 +718,7 @@
             </label>
             <label class="chart-live-toggle" data-tip="Moves the last candle with every price change the agent receives (IG stream, Angel One WebSocket, moomoo OpenD quote push), about twice a second. Display only - trading is unchanged. Turning it on applies to every open dashboard." data-tip-name="live ticks"><input type="checkbox" id="chart-live"> Live ticks</label>
             <span id="chart-live-state" class="chart-live-state" aria-live="polite"></span>
-            <span class="chart-overlay-toggles oac-hide" title="Indicator overlays - the same MA type and periods the indicator filter uses (config.yaml -> indicators)">
+            <span class="chart-overlay-toggles" title="Indicator overlays - the same MA type and periods the indicator filter uses (config.yaml -> indicators)">
               <label><input type="checkbox" id="ov-ma"> MAs</label>
               <label><input type="checkbox" id="ov-vwap"> VWAP</label>
               <label><input type="checkbox" id="ov-rsi"> RSI</label>
@@ -2855,6 +2857,15 @@
         }
         const lg = document.getElementById("legend-kronos-path");
         if (lg && data.horizon) lg.textContent = `Kronos Predicted Path (Horizon ${data.horizon})`;
+        kronosVerdict(data);
+      } catch (err) {
+        if (symbol === activeSymbol) setKronosBadge("warning", "Kronos: unavailable", String(err));
+        console.warn("Forecast preview error:", err);
+      }
+    }
+
+    // The Kronos badge's verdict for a /api/forecast reply (both charts use it).
+    function kronosVerdict(data) {
         const pct = `${(data.confidence * 100).toFixed(0)}%`;
         const when = `bar ${hhmm(data.based_on_bar)}`;
         const tip = `${data.horizon}-bar forecast on closed ${data.timeframe || ""} bars up to ${hhmm(data.based_on_bar)}, ` +
@@ -2870,10 +2881,6 @@
           setKronosBadge("warning",
                          `Kronos: ${data.direction} ${data.pattern.name} rejected ${pct} < ${(data.threshold * 100).toFixed(0)}% · ${when}`, tip);
         }
-      } catch (err) {
-        if (symbol === activeSymbol) setKronosBadge("warning", "Kronos: unavailable", String(err));
-        console.warn("Forecast preview error:", err);
-      }
     }
 
     function populateSimSymbols(symbols) {
