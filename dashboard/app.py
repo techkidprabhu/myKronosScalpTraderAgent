@@ -2794,6 +2794,16 @@ from src.brokers import angel as _angel_mod  # noqa: E402
 _angel_mod.CANDLE_CACHE_SECONDS = 15.0   # chart, forecast and Risk Model share one Angel candle fetch
 from src import yahoo_bars as _yahoo  # noqa: E402
 _angel_mod.FALLBACK_BARS = _yahoo.get_bars   # NSE charts from Yahoo when Angel refuses history (display only)
+from src import openalgo_bars as _openalgo  # noqa: E402
+
+
+def _openalgo_history(symbol, resolution, n):
+    """Chart candles from a running OpenAlgo when .env turns it on (OPENALGO_CHART_HISTORY=true):
+    it shares the Angel API key, so one caller keeps Angel's candle allowance. Display only."""
+    return _openalgo.get_bars(symbol, resolution, n) if _openalgo.enabled() else None
+
+
+_angel_mod.PRIMARY_BARS = _openalgo_history
 
 AGENT_STALE_SECONDS = 600     # no market-phase heartbeat for this long = that broker's agent isn't running
 

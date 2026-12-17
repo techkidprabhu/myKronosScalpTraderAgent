@@ -16,6 +16,23 @@ that heading to the new version and date, and tag the commit
 ## [Unreleased]
 
 ### Added
+- **OpenAlgo as the dashboard's chart history source (optional).** When
+  OpenAlgo runs on the same computer, logged in to Angel with the same Angel
+  API key, the dashboard can ask it for candles (`/api/v1/history`) instead of
+  calling Angel's candle API itself. One caller then uses the key's candle
+  allowance, so the charts stop being refused for "access rate". Turned on in
+  `.env` with `OPENALGO_CHART_HISTORY=true`, `OPENALGO_URL` (default
+  `http://127.0.0.1:5000`) and `OPENALGO_API_KEY` (from OpenAlgo's API Key
+  page). OpenAlgo isn't required: when it isn't running, the dashboard asks
+  Angel directly, then Yahoo, and skips OpenAlgo for 30 s. Dashboard only;
+  the agent's trading data, live ticks and orders never go through OpenAlgo.
+  Both charts note "history via OpenAlgo".
+
+### Fixed
+- **The Yahoo fallback no longer hammers Yahoo.** After Yahoo answers 429 on
+  every try, the dashboard leaves it alone for 10 minutes and says until when.
+
+### Added
 - **New chart on the Live Terminal (OpenAlgo Charts, step 1 of the port).**
   A "New chart" switch next to the chart controls replaces the classic chart
   with openalgo-charts 2.7.5 (Apache-2.0), the engine behind OpenAlgo's
