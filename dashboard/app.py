@@ -616,6 +616,50 @@ def _chart_overlays(full_df: pd.DataFrame, cfg: dict, timeframe: str, client, li
     }
 
 
+# History for the new Live Terminal chart (openalgo-charts). Bars only - no
+# overlays: that chart works out its own indicators in the browser. `before`
+# pages back for scroll-back; `have` is how many bars the chart already holds
+# after it, so the broker is asked for one wider window (its shared cache keeps
+# the widest download, so a page usually costs no new broker call).
+CHART_HISTORY_MAX = 1500
+
+
+@app.route("/api/chart/bars", methods=["GET"])
+def chart_history():
+    symbol = _symbol_param(request.args)
+    cfg = load_config()
+    timeframe = _timeframe_param(request.args, cfg.get("timeframe", "HOUR_4"))
+    count = _int_param(request.args, "count", 300, 1, CHART_HISTORY_MAX)
+    have = _int_param(request.args, "have", 0, 0, CHART_HISTORY_MAX)
+    before = request.args.get("before")
+    try:
+        before = int(before) if before not in (None, "") else None
+    except ValueError:
+        raise BadRequest("before must be UTC seconds")
+    client = get_broker()
+    if not client:
+        return jsonify({"error": _not_connected()}), 500
+    want = min(CHART_HISTORY_MAX, count + (have if before is not None else 0))
+    try:
+        raw = client.get_historical_bars(symbol, timeframe, want)
+    except Exception as exc:  # noqa: BLE001 - the chart shows the reason
+        logger.warning("Chart history failed for %s %s: %s", symbol, timeframe, exc)
+        return jsonify({"error": str(exc)}), 503
+    source = (getattr(raw, "attrs", None) or {}).get("source")
+    df = bars_to_df(raw)
+    rows = [{"time": int(ts.timestamp()), "open": float(r["open"]), "high": float(r["high"]),
+             "low": float(r["low"]), "close": float(r["close"]),
+             "volume": float(r["volume"]) if "volume" in r and r["volume"] == r["volume"] else 0.0}
+            for ts, r in df.iterrows()]
+    fetched = len(rows)
+    if before is not None:
+        rows = [b for b in rows if b["time"] < before]
+    rows = rows[-count:]
+    # More may exist further back while the broker filled the whole window and the cap isn't reached.
+    has_more = fetched >= want and want < CHART_HISTORY_MAX
+    return jsonify({"bars": rows, "source": source, "has_more": has_more})
+
+
 @app.route("/api/chart_studies", methods=["GET"])
 def chart_studies_catalog():
     """The indicators the Live Terminal's Indicators picker offers, with their settings."""

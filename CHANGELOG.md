@@ -16,6 +16,23 @@ that heading to the new version and date, and tag the commit
 ## [Unreleased]
 
 ### Added
+- **New chart on the Live Terminal (OpenAlgo Charts, step 1 of the port).**
+  A "New chart" switch next to the chart controls replaces the classic chart
+  with openalgo-charts 2.7.5 (Apache-2.0), the engine behind OpenAlgo's
+  Trading page. It brings 113 indicators, 90 drawing tools, range buttons
+  (1D to All), Go to date, replay, compare, log/percent scales and smooth pan
+  and zoom. History loads once per symbol and interval from the new
+  `/api/chart/bars` (Angel, with the Yahoo display fallback), and scroll-back
+  or Go to pages older bars up to 1,500. Live candles are built in the browser
+  from the `/api/ticks` stream, so the chart never re-asks the broker for
+  history on a timer. The axis shows the exchange's time. Symbols picked in
+  the chart's search become the dashboard's symbol, so the trade bar follows.
+  Display only: the chart offers no order entry, and the trade bar is
+  unchanged. Off by default; the switch is remembered per browser. The
+  library files, its LICENSE and NOTICE are in
+  `dashboard/static/vendor/openalgo-charts/` and load only when switched on.
+
+### Added
 - **Indicators picker on the Live Terminal chart.** A new "ƒx Indicators"
   button next to the MAs / VWAP / RSI / S/R toggles. Tick any of 16 indicators
   and change their settings: three moving averages (EMA, SMA, WMA, HMA or VWMA,
