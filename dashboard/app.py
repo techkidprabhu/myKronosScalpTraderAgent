@@ -363,7 +363,7 @@ def get_kronos_agent():
 
 @app.route("/")
 def index():
-    return render_template("index.html")
+    return render_template("index.html", asset=asset_url)
 
 
 @app.route("/api/status", methods=["GET"])
@@ -747,6 +747,19 @@ def chart_history():
     # More may exist further back while the broker filled the whole window and the cap isn't reached.
     has_more = fetched >= want and want < CHART_HISTORY_MAX
     return jsonify({"bars": rows, "source": source, "has_more": has_more})
+
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+
+def asset_url(path: str) -> str:
+    """/static/<path>?v=<the file's modified time>: after an update (git pull +
+    restart) the browser loads the new file instead of a cached copy."""
+    try:
+        version = int((STATIC_DIR / path).stat().st_mtime)
+    except OSError:
+        version = 0
+    return f"/static/{path}?v={version}"
 
 
 @app.route("/api/chart_studies", methods=["GET"])

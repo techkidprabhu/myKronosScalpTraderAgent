@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Kronos Scalp Agent — Trading Terminal</title>
-  <link rel="stylesheet" href="/static/css/style.css">
-  <link rel="stylesheet" href="/static/css/chronos.css">
+  <link rel="stylesheet" href="{{ asset('css/style.css') }}">
+  <link rel="stylesheet" href="{{ asset('css/chronos.css') }}">
   <meta name="color-scheme" content="dark light">
   <script>
     // Apply the theme before anything paints (no flash). With nothing picked
@@ -28,8 +28,8 @@
       document.querySelector('meta[name="color-scheme"]').content = t === "light" ? "light" : "dark";
     })();
   </script>
-  <script src="/static/js/lightweight-charts.js"></script>
-  <script src="/static/js/oac_terminal.js"></script>
+  <script src="{{ asset('js/lightweight-charts.js') }}"></script>
+  <script src="{{ asset('js/oac_terminal.js') }}"></script>
 </head>
 <body>
 

@@ -153,3 +153,12 @@ def test_new_chart_has_kronos_and_shares_the_verdict():
 def test_new_chart_drags_in_every_direction():
     js = (ROOT / "dashboard" / "static" / "js" / "oac_terminal.js").read_text()
     assert 'setNavigationOptions({ mousePan: "both" })' in js
+
+
+def test_page_links_carry_a_version_so_updates_load(client):  # noqa: F811
+    import re
+    html = client.get("/", headers=AUTH).get_data(as_text=True)
+    for path in ("css/style.css", "css/chronos.css", "js/lightweight-charts.js", "js/oac_terminal.js"):
+        m = re.search(rf'/static/{re.escape(path)}\?v=(\d+)"', html)
+        assert m and int(m.group(1)) > 0, path
+    assert dash.asset_url("js/nope.js") == "/static/js/nope.js?v=0"

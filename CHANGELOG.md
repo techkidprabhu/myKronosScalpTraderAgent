@@ -16,6 +16,13 @@ that heading to the new version and date, and tag the commit
 ## [Unreleased]
 
 ### Fixed
+- **Dashboard updates load straight away.** The page links its stylesheets and
+  scripts with the file's modified time (`?v=...`), so after `git pull` and a
+  restart the browser fetches the new files instead of a cached copy. Before,
+  a browser could keep running an old `oac_terminal.js` (e.g. without the
+  every-direction drag fix) until a hard refresh.
+
+### Fixed
 - **The new chart drags in every direction.** The ready-made widget limited
   mouse drags to left and right; the chart now pans up and down too, as on
   OpenAlgo's own Trading page. A vertical drag turns the price axis's
