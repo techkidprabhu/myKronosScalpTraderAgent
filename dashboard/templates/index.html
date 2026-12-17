@@ -1788,6 +1788,11 @@
                 <button id="rm-mode-live" onclick="rmSetGraphMode('live')"><span class="live-dot" style="margin:0 5px 0 0"></span>Live market</button>
               </div>
               <select id="rm-live-symbol" class="form-control" style="display:none; width:auto; padding:4px 8px; font-size:12px;" onchange="rmLiveSymbol(this.value)" aria-label="Live symbol"></select>
+              <span id="rm-oac-ctl" class="rm-oac-ctl" style="display:none">
+                <label class="chart-new-toggle" title="The OpenAlgo chart, as on the Live Terminal: pan and zoom in every direction, any timeframe, its own Indicators menu and drawing tools, history via the same source. Your stop, target and trailing start are lines you drag on the candles. One switch for both screens."><input type="checkbox" id="rm-chart-new"> New chart</label>
+                <label class="rm-oac-only" title="Label candle patterns from the agent's own detector on the latest closed candles. Same switch as on the Live Terminal. Display only."><input type="checkbox" id="rm-chart-patterns" checked> Patterns</label>
+                <label class="rm-oac-only" title="Draw the offline Kronos model's forecast for the next candles. Same switch as on the Live Terminal. Display only."><input type="checkbox" id="rm-chart-kronos" checked> Kronos path</label>
+              </span>
               <details id="rm-ind" class="rm-ind" style="display:none">
                 <summary><span aria-hidden="true">ƒx</span> Indicators <span id="rm-ind-count" class="rm-ind-count"></span></summary>
                 <div class="rm-ind-panel" id="rm-ind-panel" role="group" aria-label="Indicators"></div>
@@ -1816,8 +1821,13 @@
               <button type="button" class="btn" id="rm-close" onclick="rmTrade('CLOSE')" style="display:none">Close position</button>
             </span>
           </div>
+          <div id="rm-chart-wrap" class="rm-chart-wrap">
           <svg id="rm-svg" viewBox="0 0 800 420" preserveAspectRatio="none" role="img"
                aria-label="Trade model: entry, stop loss, take profit and trailing stop on an example price path"></svg>
+          <div id="rm-oac-head" class="rm-oac-head" hidden aria-live="polite"></div>
+          <div id="rm-oac" class="oac-terminal rm-oac" hidden></div>
+          <div id="rm-oac-note" class="rm-muted rm-oac-note"></div>
+          </div>
           <div class="rm-legend">
             <span><i style="background:#22c55e"></i>Take profit</span>
             <span><i style="background:#60a5fa"></i>Entry</span>
@@ -3240,6 +3250,14 @@
       return [d ? `${d} d` : "", h ? `${h} h` : "", mm ? `${mm} m` : ""].filter(Boolean).join(" ");
     }
 
+    document.addEventListener("DOMContentLoaded", () => {
+      const sw = document.getElementById("rm-chart-new");
+      if (sw && window.oacTerminal) {
+        sw.checked = window.oacTerminal.enabled();
+        sw.addEventListener("change", () => window.oacTerminal.setEnabled(sw.checked));
+      }
+    });
+
     async function rmOpen() {
       if (!RM.loaded || !rmDirty().length) await rmLoad();
       rmLoadState();
@@ -3812,7 +3830,122 @@
       openManualConfirm(action, null, { symbol: sym, qty, notes: extra });
     }
 
+    // ---- New chart (OpenAlgo) in Live market view -------------------------
+    // The same chart as the Live Terminal (static/js/oac_terminal.js, instance
+    // window.oacRiskModel). Your settings' levels are price lines you drag on the
+    // candles; dragging only changes this page's unsaved values, like the ● handles.
+    // The agent's own stop / target for a held position are drawn read-only (SL / TP).
+    function rmUseNew() { return RM.mode === "live" && !!window.oacRiskModel && window.oacRiskModel.enabled(); }
+    function rmOacCtl() {
+      const live = RM.mode === "live", on = rmUseNew();
+      document.getElementById("rm-oac-ctl").style.display = live ? "" : "none";
+      document.querySelectorAll("#rm-oac-ctl .rm-oac-only").forEach(el => { el.style.display = on ? "" : "none"; });
+      const sw = document.getElementById("rm-chart-new");
+      if (sw) sw.checked = !!(window.oacRiskModel && window.oacRiskModel.enabled());
+      // the chart has its own Indicators menu; the ƒx picker is for the classic drawing
+      document.getElementById("rm-ind").style.display = live && !on ? "" : "none";
+      document.querySelector(".rm-legend").style.display = on ? "none" : "";
+    }
+    function rmOacOff() {
+      if (!RM.oacOn) return;
+      RM.oacOn = false;
+      try { window.oacRiskModel.hide(); } catch (e) {}
+      document.getElementById("rm-oac-head").hidden = true;
+      document.getElementById("rm-svg").style.display = "";
+    }
+    function rmNewChartSwitched() { rmOacCtl(); if (document.getElementById("tab-risk-model").classList.contains("active")) rmSync(); }
+    function rmChartSymbol(full) {             // a symbol picked in the chart's own search
+      if (!full || full === RM.live.symbol) return;
+      const sel = document.getElementById("rm-live-symbol");
+      if (![...sel.options].some(o => o.value === full)) sel.insertAdjacentHTML("beforeend", `<option value="${esc(full)}">${esc(full)}</option>`);
+      sel.value = full;
+      rmLiveSymbol(full);
+    }
+    function rmOacTimer() { if (rmUseNew() && !RM.drag) rmOacLevels(rmModel()); }
+
+    function rmLiveHead(m, P, px, pos) {
+      const L = RM.live, dp = rmDp(P);
+      let head;
+      if (pos && px) {
+        const sign = pos.side === "SHORT" ? -1 : 1, q = Number(pos.quantity);
+        const pnl = sign * (px - P) * q;
+        const toStop = pos.stop != null ? Math.abs(px - pos.stop) / px * 100 : null;
+        const toTgt = pos.target != null ? Math.abs(pos.target - px) / px * 100 : null;
+        head = `<span>${esc(pos.side)} ${q} @ ${P.toFixed(dp)} · now ${px.toFixed(dp)} · </span>` +
+               `<b style="color:${pnl >= 0 ? "#22c55e" : "#ef4444"}">P&amp;L ${pnl >= 0 ? "+" : "−"}${CCY} ${Math.abs(pnl).toFixed(2)}</b>` +
+               `<span class="rm-muted">${toStop != null ? ` · stop ${toStop.toFixed(2)}% away` : ""}${toTgt != null ? ` · target ${toTgt.toFixed(2)}% away` : ""}</span>`;
+      } else {
+        head = `<span>No position in ${esc(L.symbol || "")} - the lines show where your settings would put a ${RM.dir === "BUY" ? "long" : "short"} entered at ${px ? px.toFixed(dp) : "the live price"}. Drag them to try other values.</span>`;
+      }
+      if (RM.dir === "SELL" && !RM.cur["risk.allow_short"] && !pos) head += `<br><span style="color:#f59e0b">Shorts are off - the agent rejects SELL signals.</span>`;
+      if (m.prevCandle && m.prevNote === "past") head += `<br><span style="color:#f59e0b">Price is already past the last candle's ${RM.dir === "BUY" ? "low" : "high"}: a signal now would be skipped.</span>`;
+      if (L.err) head += `<br><span style="color:#f59e0b">${esc(L.err)}</span>`;
+      return head;
+    }
+
+    function rmOacLevels(m) {
+      const w = window.oacRiskModel && window.oacRiskModel.widget();
+      let ch = null;
+      try { ch = w && w.chart; } catch (e) { ch = null; }
+      if (!ch || typeof ch.addPriceLine !== "function") return;
+      if (!RM.oac || RM.oac.chart !== ch) {
+        RM.oac = { chart: ch, lines: {} };
+        try { ch.subscribeDrag((id, price) => rmOacDrag(id, price, false), (id, price) => rmOacDrag(id, price, true)); }
+        catch (e) { console.warn("Risk Model chart: dragging unavailable", e); }
+      }
+      const L = RM.live, pos = L.pos, P = m.P, dp = rmDp(P);
+      const pctOf = u => `${m.d * u >= 0 ? "+" : "−"}${Math.abs(u / P * 100).toFixed(2)}%`;
+      const at = u => P + m.d * u;
+      const want = {
+        target: { u: m.T, color: "#22c55e", badge: "TARGET", label: `Your take profit ${at(m.T).toFixed(dp)} (${pctOf(m.T)})`, drag: true },
+      };
+      if (!pos) want.entry = { u: 0, color: "#60a5fa", badge: "ENTRY", label: `Entry if ${RM.dir === "BUY" ? "bought" : "shorted"} now ${P.toFixed(dp)}`, drag: false };
+      if (!(m.prevCandle && m.prevNote === "past")) {
+        want.stop = { u: -m.S, color: "#ef4444", badge: "STOP",
+                      label: `Your stop loss ${at(-m.S).toFixed(dp)} (${pctOf(-m.S)})${m.prevCandle ? " - previous candle" : ""}`, drag: true };
+      }
+      if (m.en) want.trigger = { u: m.G, color: "#f59e0b", badge: "TRAIL", label: `Trailing starts ${at(m.G).toFixed(dp)} (${pctOf(m.G)})`, drag: true, dashed: true };
+      const lines = RM.oac.lines;
+      for (const k of Object.keys(lines)) {
+        if (!want[k]) { try { ch.removePrimitive(lines[k]); } catch (e) {} delete lines[k]; }
+      }
+      for (const [k, v] of Object.entries(want)) {
+        const opts = { price: at(v.u), color: v.color, lineWidth: 2, dashed: !!v.dashed, id: `rm:${k}`,
+                       badge: v.badge, leftLabel: v.label, cursor: v.drag ? "ns-resize" : undefined };
+        try {
+          if (lines[k]) lines[k].setOptions(opts);
+          else lines[k] = ch.addPriceLine(opts);
+        } catch (e) { console.warn("Risk Model chart: level line failed", e); }
+      }
+    }
+
+    function rmOacDrag(id, price, end) {
+      const key = String(id || "").startsWith("rm:") ? String(id).slice(3) : null;
+      if (!key || !["target", "stop", "trigger"].includes(key) || !(price > 0)) { if (end && RM.drag) { RM.drag = null; rmSync(); } return; }
+      const m = rmModel();
+      RM.drag = { key };
+      rmApplyDrag(m.d * (price - m.P));
+      if (end) { RM.drag = null; rmSync(); }
+    }
+
+    function rmDrawLiveNew(svg, m) {
+      const L = RM.live, pos = L.pos, P = m.P;
+      const px = L.price || (L.bars.length ? L.bars[L.bars.length - 1].close : null);
+      svg.style.display = "none";
+      RM.oacOn = true;
+      rmTradeSync(m);
+      const head = document.getElementById("rm-oac-head");
+      head.hidden = false;
+      head.innerHTML = rmLiveHead(m, P, px, pos);
+      if (!L.symbol) { head.innerHTML = esc(L.err || "Pick a symbol on the Live Terminal first."); return { m }; }
+      const tf = (typeof currentConfig === "object" && currentConfig && currentConfig.timeframe) || "";
+      window.oacRiskModel.show(L.symbol, tf);
+      rmOacLevels(m);
+      return { m };
+    }
+
     function rmDrawLive(svg, m) {
+      if (rmUseNew()) return rmDrawLiveNew(svg, m);
       const L = RM.live, pos = L.pos, all = L.bars, bars = all.slice(-RM_VISIBLE);
       const H = 420, x0 = 64, xNow = 470, x1 = 600, yTop = 34, yBot = H - 26;
       const ind = rmIndCompute(all, bars.length);
@@ -3944,6 +4077,8 @@
       const svg = document.getElementById("rm-svg");
       if (!svg) return;
       const m = rmModel();
+      rmOacCtl();
+      if (!rmUseNew()) rmOacOff();
       if (RM.mode === "live") return rmDrawLive(svg, m);
       const sim = rmSimulate(m);
       const W = 800, H = 420, x0 = 64, x1 = 600, yTop = 22, yBot = H - 26;
@@ -4063,7 +4198,14 @@
 
     function rmApplyDrag(u) {
       const m = rmModel(), dp = rmDp(m.P), k = RM.drag.key, c = RM.cur;
-      if (k === "target" && m.rMult) {
+      if (k === "stop" && m.prevCandle) {          // the stop sits at the candle: dragging sets the room beyond it
+        if (m.prevNote !== "past") {
+          const base = m.S - m.P * rmNumOr(c["risk.prev_candle_buffer_pct"], 0) / 100;
+          c["risk.prev_candle_buffer_pct"] = rmClamp("risk.prev_candle_buffer_pct", rmRound(Math.max(0, -u - base) / m.P * 100, 3));
+        }
+      } else if (k === "target" && m.prevCandle) {
+        c["risk.prev_candle_target_r"] = rmClamp("risk.prev_candle_target_r", rmRound(Math.max(u, m.P * 0.0005) / m.S, 2));
+      } else if (k === "target" && m.rMult) {
         c["risk.target_r_multiple"] = rmClamp("risk.target_r_multiple", rmRound(Math.max(u, m.P * 0.0005) / m.S, 2));
       } else if (k === "stop" && m.atrK) {
         c["risk.stop_atr_multiple"] = rmClamp("risk.stop_atr_multiple", rmRound(Math.max(-u, m.P * 0.0005) / m.atrEst, 2));

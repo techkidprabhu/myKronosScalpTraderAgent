@@ -87,7 +87,9 @@ def test_chart_orders_go_through_the_confirm_card_market_only():
     code = "\n".join(ln for ln in js.splitlines() if not ln.strip().startswith(("*", "/*", "//")))
     assert "manual_order" not in code
     assert 'orderTypes: ["MARKET"]' in js and "modify: false" in js and "cancel: false" in js
-    assert "setTimeout(() => ltTrade(order.side, { fromChart: true }), 0)" in js
+    assert "setTimeout(() => cfg.trade(order.side), 0)" in js
+    assert "trade: side => ltTrade(side, { fromChart: true })" in js     # Live Terminal
+    assert "trade: side => rmTrade(side)" in js                           # Risk Model
     assert "function ltTrade(action, opts = {})" in html
     # stop and target lines can't be dragged
     assert js.count("readOnly: true") >= 3
@@ -176,3 +178,33 @@ def test_page_links_carry_a_version_so_updates_load(client):  # noqa: F811
         m = re.search(rf'/static/{re.escape(path)}\?v=(\d+)"', html)
         assert m and int(m.group(1)) > 0, path
     assert dash.asset_url("js/nope.js") == "/static/js/nope.js?v=0"
+
+
+def test_risk_model_uses_the_same_chart_with_draggable_levels():
+    js = (ROOT / "dashboard" / "static" / "js" / "oac_terminal.js").read_text()
+    html = (ROOT / "dashboard" / "templates" / "index.html").read_text()
+    # one factory, two charts; the library loads once
+    assert "function makeChart(cfg)" in js and js.count("makeChart({") == 2
+    assert "window.oacTerminal = makeChart(" in js and "window.oacRiskModel = makeChart(" in js
+    assert 'persist: "scalp-risk-model"' in js and 'boxId: "rm-oac"' in js
+    assert js.count("let loading = null") == 1
+    # the Risk Model's view, its switch and the shared Patterns / Kronos boxes
+    for el in ('id="rm-oac"', 'id="rm-chart-wrap"', 'id="rm-chart-new"', 'id="rm-chart-patterns"', 'id="rm-chart-kronos"'):
+        assert el in html, el
+    assert '["chart-kronos", "rm-chart-kronos"]' in js and '["chart-patterns", "rm-chart-patterns"]' in js
+    # levels are price lines that drag; a drag only edits the page's unsaved values
+    assert "ch.addPriceLine(opts)" in html and "ch.subscribeDrag(" in html
+    assert 'cursor: v.drag ? "ns-resize" : undefined' in html
+    assert "rmApplyDrag(m.d * (price - m.P))" in html
+    start = html.index("function rmOacDrag(")
+    body = html[start:html.index("function rmDrawLiveNew(")]
+    assert "fetch(" not in body and "rmSave" not in body
+    # the previous-candle stop drags its buffer and R, not the % stop
+    assert 'c["risk.prev_candle_buffer_pct"] = rmClamp(' in html
+    assert 'c["risk.prev_candle_target_r"] = rmClamp(' in html
+
+
+def test_charts_refresh_only_while_on_screen():
+    js = (ROOT / "dashboard" / "static" / "js" / "oac_terminal.js").read_text()
+    assert "box.offsetParent === null" in js and "document.hidden" in js
+    assert "if (building) return building;" in js
