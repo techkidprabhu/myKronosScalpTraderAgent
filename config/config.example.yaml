@@ -341,6 +341,13 @@ risk:
   stop_atr_multiple: 1.0           # stop = 1 ATR of the 3-minute candles
   atr_period: 14
   target_r_multiple: 1.5           # target = 1.5 x the stop distance
+  # Stop at the previous candle instead: the last closed candle's low (BUY)
+  # or high (SELL) on the agent's timeframe, plus an optional buffer, and
+  # target = prev_candle_target_r x that distance. Replaces the ATR / % /
+  # points stop and target; kept at the candle's level after the fill.
+  stop_from_prev_candle: false
+  prev_candle_target_r: 3.0         # target = 3 x the distance to the candle
+  prev_candle_buffer_pct: 0.0       # e.g. 0.02 = a little room beyond the low / high
   # Refuse stops tighter than this % of the price (spread and noise).
   min_stop_pct: 0.05                # spread and noise
   # Entry window: no new entries in the first / last N minutes of the

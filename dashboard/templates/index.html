@@ -3218,7 +3218,9 @@
       "default_quantity", "risk.max_stake_per_point", "risk.lot_size", "risk.allow_short",
       // Day-trader rules (off when empty)
       "risk.max_loss_per_trade", "risk.max_position_pct", "risk.cash_buffer_pct", "risk.min_reward_risk",
-      "risk.max_trades_per_day", "risk.daily_loss_includes_open_risk", "risk.stop_atr_multiple", "risk.atr_period",
+      "risk.max_trades_per_day", "risk.daily_loss_includes_open_risk",
+      "risk.stop_from_prev_candle", "risk.prev_candle_target_r", "risk.prev_candle_buffer_pct",
+      "risk.stop_atr_multiple", "risk.atr_period",
       "risk.target_r_multiple", "risk.min_stop_pct", "risk.no_entries_first_minutes", "risk.no_entries_last_minutes",
       "risk.flat_by_minutes_before_close", "risk.blocked_symbols",
     ];
@@ -3307,6 +3309,19 @@
       if (atrK) S = atrEst * atrK;
       let T = tpPct != null ? P * tpPct / 100 : rmNumOr(c["risk.take_profit_points"], 2);
       if (rMult) T = S * rMult;
+      // Previous-candle stop: live, the distance to the last closed candle's low (BUY) / high (SELL);
+      // in the example, half an ATR (a typical candle's reach below its close).
+      const prevCandle = !!c["risk.stop_from_prev_candle"];
+      let prevNote = null;
+      if (prevCandle) {
+        const buf = P * rmNumOr(c["risk.prev_candle_buffer_pct"], 0) / 100;
+        const bars = RM.mode === "live" ? RM.live.bars : null;
+        const last = bars && bars.length ? bars[bars.length - 1] : null;
+        const dist = last ? (RM.dir === "BUY" ? P - last.low : last.high - P) + buf : atrEst * 0.5 + buf;
+        if (dist > 0) { S = dist; prevNote = last ? "live" : "example"; }
+        else prevNote = "past";
+        T = S * rmNumOr(c["risk.prev_candle_target_r"], 3);
+      }
       const en = !!c["trailing_stop.enabled"], atr = !!c["trailing_stop.use_atr"];
       const trigPct = c["trailing_stop.trigger_pct"], trailPct = c["trailing_stop.trail_pct"];
       const G = trigPct ? P * trigPct / 100 : rmNumOr(c["trailing_stop.trigger_points"], 0);
@@ -3321,7 +3336,8 @@
       const [sizedBy, raw] = Object.entries(caps).reduce((a, b) => (b[1] < a[1] ? b : a));
       const qty = Math.max(0, Math.floor(raw / lot) * lot);
       return { P, S: Math.max(S, 1e-9), T: Math.max(T, 1e-9), G, D: Math.max(D, 0), en, atr, atrEst, liveAtr, trigPct, trailPct,
-               atrK, rMult, stopPct: atrK ? null : stopPct, tpPct: rMult ? null : tpPct, qty, defQ, maxQ, lot,
+               atrK: prevCandle ? null : atrK, rMult: prevCandle ? null : rMult, prevCandle, prevNote,
+               stopPct: atrK || prevCandle ? null : stopPct, tpPct: rMult || prevCandle ? null : tpPct, qty, defQ, maxQ, lot,
                maxLoss, sizedBy, d: RM.dir === "BUY" ? 1 : -1 };
     }
 
@@ -4120,6 +4136,9 @@
         rmField("risk.max_symbol_loss_per_day", "Per stock: stop after losing", `${CCY} lost in one stock today; other stocks keep trading`) +
         rmField("risk.max_losses_per_symbol_per_day", "Per stock: stop after N losing trades", "in one stock today") +
         rmField("risk.daily_loss_includes_open_risk", "Daily cap counts open risk", "closed P&L + every open stop + the new trade") +
+        rmField("risk.stop_from_prev_candle", "Stop at the previous candle", "low for BUY / high for SELL of the last closed candle; replaces the stop and target above") +
+        rmField("risk.prev_candle_target_r", "Previous-candle target = R ×", "3 = three times the distance to the candle") +
+        rmField("risk.prev_candle_buffer_pct", "Previous-candle buffer %", "extra room beyond the candle, e.g. 0.02; 0 = exactly at it") +
         rmField("risk.stop_atr_multiple", "Stop = ATR ×", "replaces the stop above") +
         rmField("risk.atr_period", "ATR period", "bars (default 14)") +
         rmField("risk.target_r_multiple", "Target = R ×", "2 = twice the risk; replaces the target above") +
@@ -4340,6 +4359,9 @@
       }
       if (c["risk.daily_loss_includes_open_risk"]) notes.push(`Open risk at the stops now: ${rmMoney(st.open_risk || 0)}.`);
       if (m.maxLoss) notes.push(`Size: ${m.qty} shares, decided by <b>${esc(m.sizedBy)}</b>${(c["risk.max_position_pct"] || c["risk.cash_buffer_pct"]) ? "; account % / cash buffer can lower it at order time" : ""}.`);
+      if (m.prevCandle) notes.push(m.prevNote === "past"
+        ? `<span style="color:var(--accent-amber)">Price is already past the last candle's ${RM.dir === "BUY" ? "low" : "high"}: the agent would skip this entry (a manual order would use the usual stop).</span>`
+        : `Stop at the previous candle's ${RM.dir === "BUY" ? "low" : "high"}${m.prevNote === "live" ? " (the last closed candle on this chart)" : " (example: half an ATR away - Live market mode uses the real candle)"}; target ${rmNumOr(c["risk.prev_candle_target_r"], 3)} × that distance.`);
       if (m.atrK) notes.push(`Stop ${m.atrK} × ATR ${m.liveAtr ? `(${m.atrEst.toFixed(rmDp(m.P))} on these candles)` : "(example uses 1% of price - Live market mode shows the real ATR)"}.`);
       if (c["risk.min_reward_risk"] && m.T / m.S + 1e-9 < c["risk.min_reward_risk"]) notes.push(`<span style="color:var(--accent-red)">These levels would be refused: reward:risk ${(m.T / m.S).toFixed(2)} is below ${c["risk.min_reward_risk"]}.</span>`);
       if (c["risk.min_stop_pct"] && m.S / m.P * 100 < c["risk.min_stop_pct"]) notes.push(`<span style="color:var(--accent-red)">These levels would be refused: the stop is tighter than ${c["risk.min_stop_pct"]}%.</span>`);
@@ -6769,9 +6791,13 @@
 
       // 6 risk
       const r = cfg.risk || {};
-      v.r_stop = isSet(r.stop_atr_multiple) ? `${r.stop_atr_multiple} × ATR(${r.atr_period || 14})`
+      v.r_stop = r.stop_from_prev_candle
+        ? `At the previous candle's low (BUY) / high (SELL)${Number(r.prev_candle_buffer_pct) ? `, ${r.prev_candle_buffer_pct}% beyond it` : ""}`
+        : isSet(r.stop_atr_multiple) ? `${r.stop_atr_multiple} × ATR(${r.atr_period || 14})`
         : isSet(r.stop_loss_pct) ? `${r.stop_loss_pct}% from entry` : `${r.stop_loss_points ?? "–"} ${CCY} from entry`;
-      v.r_target = isSet(r.target_r_multiple) ? `${r.target_r_multiple} × the stop distance (${r.target_r_multiple}R)`
+      v.r_target = r.stop_from_prev_candle
+        ? `${r.prev_candle_target_r ?? 3} × the distance to that candle (${r.prev_candle_target_r ?? 3}R), set from the fill`
+        : isSet(r.target_r_multiple) ? `${r.target_r_multiple} × the stop distance (${r.target_r_multiple}R)`
         : isSet(r.take_profit_pct) ? `${r.take_profit_pct}% from entry` : `${r.take_profit_points ?? "–"} ${CCY} from entry`;
       v.r_size = isSet(r.max_loss_per_trade) ? `Lose at most ${money(r.max_loss_per_trade)} at the stop (max ${r.max_stake_per_point} shares)`
         : `${cfg.default_quantity || 1} shares (max ${r.max_stake_per_point ?? "–"})${(r.lot_size || 1) > 1 ? `, lots of ${r.lot_size}` : ""}`;

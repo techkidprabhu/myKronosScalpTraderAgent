@@ -275,6 +275,14 @@ SECTIONS = [
         ("risk.cash_buffer_pct", "Cash buffer % of account", "float", {"min": 0, "max": 90, "nullable": True}),
         ("risk.min_reward_risk", "Min reward:risk", "float", {"min": 0.1, "max": 10, "nullable": True,
          "help": "Skip trades whose target is closer than this many times the stop"}),
+        ("risk.stop_from_prev_candle", "Stop at the previous candle (low for BUY, high for SELL)", "bool", {
+         "help": "Stop = the last closed candle's low (BUY) / high (SELL) on the agent's timeframe; "
+                 "target = the R below x that distance. Replaces the ATR / % / price-unit stop and target. "
+                 "Kept at the candle's level after the fill"}),
+        ("risk.prev_candle_target_r", "Previous-candle target = R \u00d7 stop distance", "float", {"min": 0.25, "max": 10,
+         "help": "3 = three times the distance to the candle's low / high"}),
+        ("risk.prev_candle_buffer_pct", "Previous-candle stop buffer % of price", "float", {"min": 0, "max": 2,
+         "help": "Extra room beyond the candle's low / high, e.g. 0.02. 0 = exactly at it"}),
         ("risk.stop_atr_multiple", "Stop = ATR \u00d7", "float", {"min": 0.1, "max": 10, "nullable": True,
          "help": "Overrides the % / price-unit stop"}),
         ("risk.atr_period", "ATR period (bars)", "int", {"min": 2, "max": 100}),
