@@ -2235,3 +2235,10 @@ th[aria-sort="descending"] .tk-sort-icon::before { content: "▼" / ""; }
 .rm-oac-ctl { display: inline-flex; gap: 10px; align-items: center; font-size: 12px; }
 .rm-oac-ctl label { display: inline-flex; gap: 4px; align-items: center; cursor: pointer; white-space: nowrap; }
 @media (max-width: 720px) { .rm-oac { height: 440px; } }
+
+/* money in each trade and the funds a set of trades needed */
+.cc-funds-table th { font-size: 11px; font-weight: 600; color: var(--text-secondary); text-align: left; }
+.cc-funds-table th.num { text-align: right; }
+.cc-fund-sub { font-size: 10px; line-height: 1.2; }
+.cc-funds-note { margin-top: 8px; font-size: 12px; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; }
+.cc-funds-note > div { flex-basis: 100%; font-size: 11px; }

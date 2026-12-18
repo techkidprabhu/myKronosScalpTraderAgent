@@ -1057,10 +1057,11 @@
         <div class="cc-card-head"><h2>Closed trades</h2><span class="cc-muted">newest first · up to 100</span></div>
         <div class="table-container tk-tall">
           <table id="pf-table" data-name="Closed trades">
-            <thead><tr><th>Closed</th><th>Symbol</th><th>Pattern</th><th>Side</th><th>Entry → exit</th><th>Held</th><th>Exit</th><th>R</th><th>P&amp;L</th></tr></thead>
-            <tbody id="pf-trades"><tr><td colspan="9" class="cc-empty">Loading…</td></tr></tbody>
+            <thead><tr><th>Closed</th><th>Symbol</th><th>Pattern</th><th>Side</th><th>Entry → exit</th><th class="num">Qty</th><th class="num" title="Quantity × entry price: the money in the trade (for a short, the value sold). For IG spread bets it is the exposure, not the margin.">Money in trade</th><th>Held</th><th>Exit</th><th>R</th><th>P&amp;L</th><th class="num" title="P&amp;L as a % of the money in the trade">P&amp;L %</th></tr></thead>
+            <tbody id="pf-trades"><tr><td colspan="12" class="cc-empty">Loading…</td></tr></tbody>
           </table>
         </div>
+        <div id="pf-funds"></div>
       </section>
     </div>
 
@@ -4718,7 +4719,7 @@
         pfData = d;
         renderPerformance();
       } catch (err) {
-        document.getElementById("pf-trades").innerHTML = `<tr><td colspan="9" class="cc-empty">Could not load performance: ${esc(err.message)}</td></tr>`;
+        document.getElementById("pf-trades").innerHTML = `<tr><td colspan="12" class="cc-empty">Could not load performance: ${esc(err.message)}</td></tr>`;
       }
     }
 
@@ -4829,7 +4830,8 @@
         if (v) {
           const k = 0.25 + 0.75 * Math.min(1, Math.abs(v.pnl) / maxAbs);
           bg = v.pnl >= 0 ? `rgba(16,185,129,${k.toFixed(2)})` : `rgba(244,63,94,${k.toFixed(2)})`;
-          label = `${key}: ${ccMoney(v.pnl)} over ${v.trades} trade${v.trades > 1 ? "s" : ""}`;
+          label = `${key}: ${ccMoney(v.pnl)} over ${v.trades} trade${v.trades > 1 ? "s" : ""}` +
+                  (v.traded ? ` · ${fundsMoney(v.traded)} traded, most at once ${fundsMoney(v.peak)}` : "");
         }
         cells.push(`<span class="pf-cell" style="background:${bg}" title="${label}" aria-label="${label}"></span>`);
       }
@@ -4890,7 +4892,7 @@
 
     function pfTrades(trades) {
       const tb = document.getElementById("pf-trades");
-      if (!trades.length) { tb.innerHTML = `<tr><td colspan="9" class="cc-empty">No closed trades in this period.</td></tr>`; return; }
+      if (!trades.length) { tb.innerHTML = `<tr><td colspan="12" class="cc-empty">No closed trades in this period.</td></tr>`; pfFunds([], {}); return; }
       const f = v => v === null || v === undefined ? "—" : Number(v).toFixed(Math.abs(v) < 1 ? 4 : 2);
       tb.innerHTML = trades.map(t => `<tr>
         <td class="mono" style="font-size:11px">${fmtDateTime(t.ts)}</td>
@@ -4898,10 +4900,20 @@
         <td>${esc(t.manual ? "manual" : String(t.pattern).replace(/_/g, " "))}</td>
         <td>${t.direction === "SELL" ? "Short" : t.direction === "BUY" ? "Long" : "—"}</td>
         <td class="mono">${f(t.entry)} → ${f(t.exit)}</td>
+        <td class="mono" style="text-align:right">${t.quantity == null ? "—" : Math.abs(Number(t.quantity))}</td>
+        <td class="mono" style="text-align:right">${t.value ? fundsMoney(t.value) : "—"}</td>
         <td class="mono">${pfHold(t.hold_sec)}</td>
         <td>${esc(String(t.reason).replace(/_/g, " "))}</td>
         <td class="mono ${t.r > 0 ? "cc-pos" : t.r < 0 ? "cc-neg" : ""}">${t.r === null ? "—" : (t.r >= 0 ? "+" : "") + t.r.toFixed(2) + "R"}</td>
-        <td class="mono ${t.pnl > 0 ? "cc-pos" : t.pnl < 0 ? "cc-neg" : ""}">${ccMoney(t.pnl)}</td></tr>`).join("");
+        <td class="mono ${t.pnl > 0 ? "cc-pos" : t.pnl < 0 ? "cc-neg" : ""}">${ccMoney(t.pnl)}</td>
+        <td class="mono ${t.pnl > 0 ? "cc-pos" : t.pnl < 0 ? "cc-neg" : ""}" style="text-align:right">${t.pnl_pct == null ? "—" : (t.pnl_pct >= 0 ? "+" : "") + t.pnl_pct.toFixed(2) + "%"}</td></tr>`).join("");
+      pfFunds(trades, (pfData && pfData.funds) || {});
+    }
+    function pfFunds(trades, f) {
+      const el = document.getElementById("pf-funds");
+      if (!el) return;
+      const net = (pfData && pfData.summary && pfData.summary.net) || 0;
+      el.innerHTML = trades.length ? fundsNote(f, (pfData.summary || {}).trades || trades.length, net, "in this period") : "";
     }
 
     window.addEventListener("resize", () => {
@@ -5727,6 +5739,26 @@
       entry: "since entry · no previous close available",
     };
 
+    // ---- money in each trade (quantity x entry) and the funds a set of trades needed ----
+    const fundsMoney = v => ccMoney(Math.abs(Number(v) || 0), false);
+    function fundsCell(t) {
+      if (!t.value) return "—";
+      const q = Number(t.quantity), e = Number(t.entry);
+      const how = q && e ? `<div class="cc-muted cc-fund-sub">${Math.abs(q)} × ${e.toFixed(Math.abs(e) < 1 ? 4 : 2)}</div>` : "";
+      return `${fundsMoney(t.value)}${how}`;
+    }
+    function fundsNote(f, n, pnl, when) {
+      if (!f || !f.with_value) return `<div class="cc-muted cc-funds-note">No quantity or entry price recorded, so the money in these trades isn't known.</div>`;
+      const missing = n - f.with_value;
+      const ret = f.pnl_pct_of_peak != null ? ` P&amp;L ${ccMoney(pnl)} is <b class="${pnl >= 0 ? "cc-pos" : "cc-neg"}">${f.pnl_pct_of_peak >= 0 ? "+" : ""}${f.pnl_pct_of_peak.toFixed(2)}%</b> of that.` : "";
+      return `<div class="cc-funds-note">
+        <span><b>${fundsMoney(f.traded)}</b> traded ${when} over ${f.with_value} trade${f.with_value === 1 ? "" : "s"}</span>
+        <span>·</span><span>most in use at once <b>${fundsMoney(f.peak)}</b></span>
+        <span>·</span><span>largest trade ${fundsMoney(f.largest)}</span>
+        <div class="cc-muted">"Most in use at once" is the money these trades needed together - a closed trade frees its money for the next one, so this is what a live account would have had to hold.${ret}${missing > 0 ? ` ${missing} trade${missing === 1 ? "" : "s"} without a recorded quantity left out.` : ""}</div>
+      </div>`;
+    }
+
     function toggleTodayDetail(show) {
       const box = document.getElementById("cc-today-detail");
       const open = show === undefined ? box.hidden : show;
@@ -5744,6 +5776,7 @@
       const others = all.filter(p => p.state === "unmanaged");
       const sumX = others.reduce((a, p) => a + (Number(p.today_pnl ?? p.unrealized_pnl) || 0), 0);
       const closed = r.closed_today_list || [];
+      const fT = r.funds_today || {};
       const cls = v => v > 0 ? "cc-pos" : v < 0 ? "cc-neg" : "";
       const row = (sym, note, v) =>
         `<tr><td class="mono">${esc(sym)}</td><td class="cc-muted">${esc(note || "")}</td><td class="mono ${cls(v)}" style="text-align:right">${ccMoney(v)}</td></tr>`;
@@ -5754,10 +5787,15 @@
         <div class="cc-today-cols">
           <div>
             <h3 class="cc-sub-h">Closed today (${closed.length})</h3>
-            ${closed.length ? `<table class="cc-mini-table"><tbody>
-              ${closed.map(c => row(c.symbol, `${t(c.ts)}${c.reason ? " · " + c.reason : ""}`, c.pnl)).join("")}
-              <tr class="cc-total"><td>Total</td><td></td><td class="mono ${cls(sumC)}" style="text-align:right">${ccMoney(sumC)}</td></tr>
-            </tbody></table>` : `<div class="cc-empty">No trades closed today.</div>`}
+            ${closed.length ? `<table class="cc-mini-table cc-funds-table">
+              <thead><tr><th>Symbol</th><th>Closed</th><th class="num" title="Quantity × entry price: the money in the trade (for a short, the value sold). For IG spread bets it is the exposure, not the margin.">Money in trade</th><th class="num">P&amp;L</th></tr></thead><tbody>
+              ${closed.map(c => `<tr><td class="mono">${esc(c.symbol)}</td>
+                <td class="cc-muted">${esc(`${t(c.ts)}${c.reason ? " · " + c.reason : ""}`)}</td>
+                <td class="mono" style="text-align:right">${fundsCell(c)}</td>
+                <td class="mono ${cls(c.pnl)}" style="text-align:right">${ccMoney(c.pnl)}${c.pnl_pct != null ? `<div class="cc-muted cc-fund-sub">${c.pnl_pct >= 0 ? "+" : ""}${c.pnl_pct.toFixed(2)}%</div>` : ""}</td></tr>`).join("")}
+              <tr class="cc-total"><td>Total</td><td></td><td class="mono" style="text-align:right">${fT.with_value ? fundsMoney(fT.traded) : "—"}</td><td class="mono ${cls(sumC)}" style="text-align:right">${ccMoney(sumC)}</td></tr>
+            </tbody></table>
+            ${fundsNote(fT, closed.length, sumC, "today")}` : `<div class="cc-empty">No trades closed today.</div>`}
           </div>
           <div>
             <h3 class="cc-sub-h">Agent's open positions, today's part (${pos.length})</h3>

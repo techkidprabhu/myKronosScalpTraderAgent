@@ -16,6 +16,14 @@ that heading to the new version and date, and tag the commit
 ## [Unreleased]
 
 ### Added
+- **Money in each trade** (quantity x entry price) and **P&L %** of it, in the Control Center's
+  Today's P&L breakdown and the Performance screen's Closed trades table, with totals: money traded,
+  the most in use at the same moment (what a live account would have had to hold, since a closed
+  trade frees its money for the next) and the largest trade. The Daily P&L calendar's tooltips show
+  each day's traded and most-at-once amounts. `/api/overview` adds `funds_today`; `/api/performance`
+  adds `funds` and per-day `traded` / `peak`.
+
+### Added
 - **Risk Model uses the new chart** in Live market view (same New chart switch as the Live
   Terminal): pan and zoom in every direction, any timeframe, the chart's Indicators menu and
   drawing tools, OpenAlgo history, pattern labels, Kronos path, the Buy / Sell panel (through the
