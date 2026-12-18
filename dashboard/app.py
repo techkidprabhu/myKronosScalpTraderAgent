@@ -3165,7 +3165,7 @@ def _overview_data() -> dict:
         out["session"] = None
 
     pipeline = {"scanned": 0, "patterns": 0, "indicators": 0, "rules": 0, "kronos": 0, "risk": 0, "opened": 0, "errors": 0}
-    reasons, activity, trades = {}, [], []
+    reasons, activity, trades, today_trades = {}, [], [], []
     state, active, manual = {}, [], []
     try:
         conn = get_db()
@@ -3212,6 +3212,7 @@ def _overview_data() -> dict:
                                      f"{' - ' + d['result'] if d['result'] else ''}"})
         trades = [dict(r) for r in conn.execute(
             "SELECT ts, epic, pnl, details FROM trade_results WHERE ts >= ? ORDER BY ts", (now - 30 * 86400,))]
+        today_trades = analytics.closed_trades(conn, day_start)       # with quantity x entry
         row = conn.execute("SELECT value FROM kv WHERE key = 'risk_state'").fetchone()
         state = json.loads(row[0]) if row else {}
         active = [dict(r) for r in conn.execute(
@@ -3247,9 +3248,16 @@ def _overview_data() -> dict:
         reason = det.get("reason") if isinstance(det, dict) else None
         today_list.append({"ts": t["ts"], "symbol": t["epic"], "pnl": round(t["pnl"] or 0.0, 2),
                            "reason": str(reason).replace("_", " ") if reason else None})
+    # money in each of today's trades (quantity x entry), matched by close time + symbol
+    by_key = {(round(x["ts"], 3), x["symbol"]): x for x in today_trades}
+    for item in today_list:
+        x = by_key.get((round(item["ts"], 3), item["symbol"])) or {}
+        item.update({"quantity": x.get("quantity"), "entry": x.get("entry"), "exit": x.get("exit"),
+                     "value": x.get("value"), "pnl_pct": x.get("pnl_pct")})
     out["results"] = {
         "realized_today": round(sum(today), 2), "closed_today": len(today),
         "closed_today_list": today_list[::-1],
+        "funds_today": analytics.funds(today_trades),
         "pnl_30d": round(sum(pnls), 2), "trades_30d": len(pnls), "wins_30d": len(wins), "losses_30d": len(losses),
         "win_rate_30d": round(len(wins) / len(pnls) * 100, 1) if pnls else None,
         "avg_win": round(sum(wins) / len(wins), 2) if wins else None,

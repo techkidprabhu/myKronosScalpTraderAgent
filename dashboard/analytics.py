@@ -95,6 +95,7 @@ def closed_trades(conn, since: float) -> list[dict]:
         if plan.get("entry") is not None and plan.get("stop") is not None and qty:
             risk_amt = abs(float(plan["entry"]) - float(plan["stop"])) * abs(float(qty))
         pnl = float(d["pnl"] or 0.0)
+        value = trade_value(entry, qty)
         trades.append({
             "ts": d["ts"], "symbol": d["epic"], "pnl": round(pnl, 2),
             "reason": det.get("reason") or "unknown", "entry": entry, "exit": det.get("exit"), "quantity": qty,
@@ -106,8 +107,46 @@ def closed_trades(conn, since: float) -> list[dict]:
             "hold_sec": (d["ts"] - dec["ts"]) if dec else None,
             "risk": round(risk_amt, 2) if risk_amt else None,
             "r": round(pnl / risk_amt, 2) if risk_amt else None,
+            "value": value,
+            "pnl_pct": round(pnl / value * 100, 2) if value else None,
         })
     return trades
+
+
+def trade_value(entry, qty) -> float | None:
+    """Money in the trade: quantity x entry price (for a short, the value sold).
+    For spread bets / CFDs (IG) this is the exposure, not the margin."""
+    try:
+        v = abs(float(entry)) * abs(float(qty))
+    except (TypeError, ValueError):
+        return None
+    return round(v, 2) if v > 0 else None
+
+
+def funds(trades: list[dict]) -> dict:
+    """Totals of the money in a set of closed trades.
+
+    traded: every trade's value added up (turnover on the entry side).
+    peak:   the most held at the same moment - what the account needed to
+            cover these trades, since money freed by a closed trade is reused.
+            A trade without an open time counts only at its close.
+    """
+    vals = [t for t in trades if t.get("value")]
+    events = []
+    for t in vals:
+        start = t.get("opened_ts") or t["ts"]
+        events.append((start, 0, t["value"]))        # opens sort before closes at the same second
+        events.append((t["ts"], 1, -t["value"]))
+    run = peak = 0.0
+    for _, _, v in sorted(events, key=lambda e: (e[0], e[1])):
+        run += v
+        peak = max(peak, run)
+    traded = sum(t["value"] for t in vals)
+    pnl = sum(t["pnl"] for t in vals)
+    return {"traded": round(traded, 2), "peak": round(peak, 2), "with_value": len(vals),
+            "avg": round(traded / len(vals), 2) if vals else None,
+            "largest": round(max(t["value"] for t in vals), 2) if vals else None,
+            "pnl_pct_of_peak": round(pnl / peak * 100, 2) if peak else None}
 
 
 def performance(conn, since: float, tz: str) -> dict:
@@ -129,11 +168,12 @@ def performance(conn, since: float, tz: str) -> dict:
         equity.append({"ts": t["ts"], "cum": round(run, 2)})
         drawdown.append({"ts": t["ts"], "dd": round(dd, 2)})
 
-    daily = defaultdict(lambda: {"pnl": 0.0, "trades": 0})
+    daily = defaultdict(lambda: {"pnl": 0.0, "trades": 0, "list": []})
     for t in trades:
         day = datetime.fromtimestamp(t["ts"], zone).date().isoformat()
         daily[day]["pnl"] += t["pnl"]
         daily[day]["trades"] += 1
+        daily[day]["list"].append(t)
 
     r_hist = [0] * (len(R_BINS) + 1)
     for r in rs:
@@ -168,7 +208,9 @@ def performance(conn, since: float, tz: str) -> dict:
     }
     return {
         "summary": summary, "equity": equity, "drawdown": drawdown,
-        "daily": [{"date": k, "pnl": round(v["pnl"], 2), "trades": v["trades"]} for k, v in sorted(daily.items())],
+        "daily": [{"date": k, "pnl": round(v["pnl"], 2), "trades": v["trades"],
+                   "traded": funds(v["list"])["traded"], "peak": funds(v["list"])["peak"]} for k, v in sorted(daily.items())],
+        "funds": funds(trades),
         "by_pattern": _group(trades, lambda t: "manual" if t["manual"] else t["pattern"]),
         "by_symbol": _group(trades, lambda t: t["symbol"]),
         "by_reason": _group(trades, lambda t: str(t["reason"]).replace("_", " ")),
