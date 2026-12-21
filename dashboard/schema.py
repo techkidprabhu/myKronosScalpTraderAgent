@@ -283,6 +283,14 @@ SECTIONS = [
          "help": "3 = three times the distance to the candle's low / high"}),
         ("risk.prev_candle_buffer_pct", "Previous-candle stop buffer % of price", "float", {"min": 0, "max": 2,
          "help": "Extra room beyond the candle's low / high, e.g. 0.02. 0 = exactly at it"}),
+        ("risk.prev_candle_min_atr", "Previous-candle stop: at least \u00d7 ATR", "float", {"min": 0, "max": 5, "nullable": True,
+         "help": "A stop closer than this many ATRs is pushed out to it, e.g. 0.5. Stops a small candle "
+                 "(inside bar, doji) putting the stop inside the noise and sizing the trade huge. Empty = no floor"}),
+        ("risk.max_fill_risk_multiple", "Fill guard: max risk after the fill = \u00d7 max loss per trade", "float", {"min": 1, "max": 10, "nullable": True,
+         "help": "If the actual fill leaves more than this x max_loss_per_trade at the stop (a slipped fill), "
+                 "the action below runs. e.g. 1.5. Empty = off"}),
+        ("risk.fill_risk_action", "Fill guard action", "select", {"options": ["tighten", "exit"],
+         "help": "tighten: move the stop in so the risk is the limit above. exit: close the position at once"}),
         ("risk.stop_atr_multiple", "Stop = ATR \u00d7", "float", {"min": 0.1, "max": 10, "nullable": True,
          "help": "Overrides the % / price-unit stop"}),
         ("risk.atr_period", "ATR period (bars)", "int", {"min": 2, "max": 100}),

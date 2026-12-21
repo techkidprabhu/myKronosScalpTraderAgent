@@ -348,6 +348,15 @@ risk:
   stop_from_prev_candle: false
   prev_candle_target_r: 3.0         # target = 3 x the distance to the candle
   prev_candle_buffer_pct: 0.0       # e.g. 0.02 = a little room beyond the low / high
+  # Floor for that stop: at least this x ATR(atr_period) from the entry, so a
+  # small candle (inside bar, doji) can't put the stop inside the noise and
+  # size the trade huge. e.g. 0.5. null = no floor.
+  prev_candle_min_atr: null
+  # Entry-fill guard: if the actual fill leaves more than this x
+  # max_loss_per_trade at the stop (a slipped fill), "tighten" moves the stop
+  # in to that limit, "exit" closes the position at once. e.g. 1.5. null = off.
+  max_fill_risk_multiple: null
+  fill_risk_action: tighten
   # Refuse stops tighter than this % of the price (spread and noise).
   min_stop_pct: 0.05                # spread and noise
   # Entry window: no new entries in the first / last N minutes of the

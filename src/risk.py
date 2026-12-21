@@ -55,6 +55,16 @@ class RiskConfig:
     stop_from_prev_candle: bool = False
     prev_candle_target_r: float = 3.0
     prev_candle_buffer_pct: float = 0.0
+    # Floor for that stop: at least this x ATR(atr_period) from the entry. A
+    # small candle (inside bar, doji) otherwise puts the stop inside normal
+    # noise and max_loss_per_trade sizes the trade huge. None = no floor.
+    prev_candle_min_atr: float | None = None
+    # Entry-fill guard: when the actual fill leaves more than this x
+    # max_loss_per_trade at risk (a slipped fill, a stop kept at a level),
+    # fill_risk_action decides: "tighten" moves the stop in so the risk is
+    # this x max_loss_per_trade; "exit" closes the position at once.
+    max_fill_risk_multiple: float | None = None
+    fill_risk_action: str = "tighten"
     # Refuse a stop closer than this % of the price - too tight to survive
     # the spread and normal noise (the day-trader skill uses 0.05).
     min_stop_pct: float | None = None
@@ -358,10 +368,11 @@ class RiskManager:
         return stop, target
 
     def prev_candle_levels(self, direction: str, entry: float, candle_low: float,
-                           candle_high: float) -> tuple[float, float, float] | str:
+                           candle_high: float, atr: float | None = None) -> tuple[float, float, float] | str:
         """(stop level, stop distance, target distance) for the previous-candle
         rule, or the reason it can't apply here (the price is already past
-        the candle's low / high)."""
+        the candle's low / high). With prev_candle_min_atr and an ATR, a stop
+        closer than that many ATRs is pushed out to the floor."""
         c = self.config
         buf = entry * (c.prev_candle_buffer_pct or 0.0) / 100
         if direction == "BUY":
@@ -375,7 +386,28 @@ class RiskManager:
         if not dist > 0:
             return (f"the previous candle's {side} ({level:g}) is not "
                     f"{'below' if direction == 'BUY' else 'above'} the entry ({entry:g})")
+        if c.prev_candle_min_atr and atr and atr > 0 and dist < atr * c.prev_candle_min_atr:
+            dist = atr * float(c.prev_candle_min_atr)
+            level = entry - dist if direction == "BUY" else entry + dist
         return level, dist, dist * float(c.prev_candle_target_r or 3.0)
+
+    def fill_risk_check(self, direction: str, fill: float, stop: float, quantity: float,
+                        value_per_point: float = 1.0) -> dict | None:
+        """The entry-fill guard: None when the risk at the stop is within
+        max_fill_risk_multiple x max_loss_per_trade (or the guard is off), else
+        {"risk", "limit", "action", "stop"} - stop being the tightened level."""
+        c = self.config
+        if not c.max_fill_risk_multiple or not c.max_loss_per_trade or not quantity:
+            return None
+        sign = 1 if direction == "BUY" else -1
+        per = abs(float(quantity)) * float(value_per_point or 1.0)
+        risk = max(0.0, (float(fill) - float(stop)) * sign) * per
+        limit = float(c.max_loss_per_trade) * float(c.max_fill_risk_multiple)
+        if risk <= limit + 1e-9:
+            return None
+        action = "exit" if str(c.fill_risk_action).lower() == "exit" else "tighten"
+        return {"risk": round(risk, 2), "limit": round(limit, 2), "action": action,
+                "stop": float(fill) - sign * limit / per}
 
     def plan_entry(self, price: float, default_quantity: int, *, atr: float | None = None,
                    account: dict | None = None, open_risk: float = 0.0,
