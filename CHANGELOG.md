@@ -16,6 +16,16 @@ that heading to the new version and date, and tag the commit
 ## [Unreleased]
 
 ### Added
+- **Floor under the previous-candle stop** (`risk.prev_candle_min_atr`, off by default): a stop
+  closer than that many ATRs is pushed out to it, so a small candle (inside bar, doji) can't put the
+  stop inside the noise and size the trade huge. The PLTR trade of 18 Dec (stop $0.10 away, 250
+  shares, -$192.50 = -7.7R) would have been about 61 shares at 0.5 x ATR.
+- **Entry-fill guard** (`risk.max_fill_risk_multiple`, off by default; `risk.fill_risk_action`
+  `tighten` | `exit`): when the actual fill leaves more than that x `max_loss_per_trade` at the
+  stop, the stop moves in to the limit, or the position closes at once. Told in Telegram.
+  Both in the Config tab and the Risk Model.
+
+### Added
 - **Money in each trade** (quantity x entry price) and **P&L %** of it, in the Control Center's
   Today's P&L breakdown and the Performance screen's Closed trades table, with totals: money traded,
   the most in use at the same moment (what a live account would have had to hold, since a closed

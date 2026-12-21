@@ -704,13 +704,21 @@ class SymbolWorker:
             return None
         try:
             if df is None:
+                n = cfg.atr_period + 5 if cfg.prev_candle_min_atr else 5
                 df = drop_unclosed_bar(bars_to_df(self.broker.get_historical_bars(
-                    self.symbol, self.timeframe, 5)), self.timeframe)
+                    self.symbol, self.timeframe, n)), self.timeframe)
             last = df.iloc[-1]
         except Exception as exc:  # noqa: BLE001
             logger.exception("Previous candle unavailable for %s", self.symbol)
             return f"previous-candle stop: no closed candle available ({exc})"
-        got = self.risk_manager.prev_candle_levels(direction, float(entry), float(last["low"]), float(last["high"]))
+        atr = None
+        if cfg.prev_candle_min_atr:
+            try:
+                atr = float(atr_series(df, cfg.atr_period).iloc[-1])
+                atr = atr if atr == atr and atr > 0 else None
+            except Exception:  # noqa: BLE001
+                logger.warning("%s: ATR unavailable for the previous-candle floor", self.symbol, exc_info=True)
+        got = self.risk_manager.prev_candle_levels(direction, float(entry), float(last["low"]), float(last["high"]), atr=atr)
         if isinstance(got, str):
             return f"previous-candle stop: {got}"
         _, stop_d, target_d = got
@@ -1136,6 +1144,21 @@ class SymbolWorker:
                 stop_price, target_price = self.broker.round_price(s_stop), self.broker.round_price(s_target)
             trade["opened_bar"] = self._last_seen_timestamp.isoformat() if self._last_seen_timestamp is not None else None
             self.audit_log.set_kv(SKILL_TRADE_KEY.format(symbol=self.symbol), trade)
+        # Entry-fill guard: a slipped fill can leave far more at risk than planned.
+        guard = None
+        try:
+            guard = self.risk_manager.fill_risk_check(pos["direction"], float(fill_price), float(stop_price), qty,
+                                                      self._value_per_point())
+        except Exception:  # noqa: BLE001
+            logger.warning("%s: fill risk check failed", self.symbol, exc_info=True)
+        guard_note = ""
+        if guard and guard["action"] == "tighten":
+            new_stop = self.broker.round_price(guard["stop"])
+            logger.warning("%s: fill at %s leaves %.2f at risk (limit %.2f) - stop moved %s -> %s",
+                           self.symbol, fill_price, guard["risk"], guard["limit"], stop_price, new_stop)
+            guard_note = (f"\nFill risk {guard['risk']:.2f} was over the {guard['limit']:.2f} limit - "
+                          f"stop moved in from {stop_price} to {new_stop}")
+            stop_price = new_stop
         pos = {**pos, "initial_stop": stop_price, "target": target_price}
         stop_id, target_id = self.broker.place_exit_orders(
             self.symbol, _opposite(pos["direction"]), qty, stop_price, target_price,
@@ -1158,8 +1181,17 @@ class SymbolWorker:
             protection.append("target")
         note = f"\nBroker rejected {' & '.join(protection)} order - enforced by software only" if protection else ""
         self.reporter.send(
-            f"<b>Entry filled</b> <code>{esc(self.symbol)}</code> {pos['direction']} {qty} @ {fill_price}{note}"
+            f"<b>Entry filled</b> <code>{esc(self.symbol)}</code> {pos['direction']} {qty} @ {fill_price}{note}{guard_note}"
         )
+        if guard and guard["action"] == "exit":
+            logger.warning("%s: fill at %s leaves %.2f at risk (limit %.2f) - closing at once",
+                           self.symbol, fill_price, guard["risk"], guard["limit"])
+            self.audit_log.log_snapshot(self.symbol, fill_price, "fill_risk_exit", guard)
+            self.reporter.send(f"<b>Closing</b> <code>{esc(self.symbol)}</code>: the fill left {guard['risk']:.2f} "
+                               f"at risk, over the {guard['limit']:.2f} limit")
+            current = self.audit_log.get_active_position(self.symbol) or {**pos, "quantity": qty, "entry_price": fill_price,
+                                                                           "stop_order_id": stop_id, "target_order_id": target_id}
+            self._software_exit(current, "fill risk over limit", float(fill_price))
 
     def _manage_open_position(self, pos: dict):
         stop_id, target_id = pos.get("stop_order_id"), pos.get("target_order_id")

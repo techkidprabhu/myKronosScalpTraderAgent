@@ -94,3 +94,81 @@ def test_manual_entry_uses_the_candle_or_the_usual_stop_when_past_it(tmp_path, m
     worker2.manual_entry("BUY", 10)
     pos2 = audit2.get_active_position(SYMBOL)
     assert pos2["initial_stop"] == pytest.approx(70.0)    # the usual 0.5-point stop
+
+
+# ---- the floor under a small candle's stop, and the entry-fill guard ----
+
+def test_floor_pushes_a_tiny_candle_stop_out_to_n_atr():
+    r = rm(stop_from_prev_candle=True, prev_candle_min_atr=0.5)
+    # PLTR, 18 Dec: inside bar low 205.00, entry 205.10, ATR 0.81
+    level, d, t = r.prev_candle_levels("BUY", 205.10, 205.00, 205.30, atr=0.81)
+    assert d == pytest.approx(0.405) and level == pytest.approx(204.695) and t == pytest.approx(1.215)
+    level, d, _ = r.prev_candle_levels("SELL", 205.10, 204.90, 205.20, atr=0.81)
+    assert d == pytest.approx(0.405) and level == pytest.approx(205.505)
+    # a candle already wide enough is used as is; no ATR = no floor
+    assert r.prev_candle_levels("BUY", 205.10, 204.00, 205.30, atr=0.81)[0] == 204.00
+    assert r.prev_candle_levels("BUY", 205.10, 205.00, 205.30, atr=None)[1] == pytest.approx(0.10)
+
+
+def test_floor_shrinks_the_trade_size():
+    r = rm(stop_from_prev_candle=True, prev_candle_min_atr=0.5, max_loss_per_trade=25.0, max_stake_per_point=10000)
+    _, d, t = r.prev_candle_levels("BUY", 205.10, 205.00, 205.30, atr=0.81)
+    plan = r.plan_entry(205.10, 1, stop_distance=d, target_distance=t, rule="prev_candle")
+    assert plan.quantity == 61                                      # was 250 with the $0.10 stop
+
+
+def test_fill_guard_off_or_within_the_limit():
+    assert rm(max_loss_per_trade=25.0).fill_risk_check("BUY", 205.39, 205.00, 250) is None
+    r = rm(max_loss_per_trade=25.0, max_fill_risk_multiple=1.5)
+    assert r.fill_risk_check("BUY", 205.12, 205.00, 250) is None    # 30 <= 37.5
+
+
+def test_fill_guard_tightens_or_exits():
+    r = rm(max_loss_per_trade=25.0, max_fill_risk_multiple=1.5)
+    g = r.fill_risk_check("BUY", 205.39, 205.00, 250)               # the PLTR fill: 97.50 at risk
+    assert g["risk"] == pytest.approx(97.5) and g["limit"] == 37.5 and g["action"] == "tighten"
+    assert g["stop"] == pytest.approx(205.24)                        # 37.50 / 250 below the fill
+    g = r.fill_risk_check("SELL", 100.0, 100.5, 100)
+    assert g["stop"] == pytest.approx(100.375)
+    r.config.fill_risk_action = "exit"
+    assert r.fill_risk_check("BUY", 205.39, 205.00, 250)["action"] == "exit"
+
+
+def guarded(tmp_path, broker, **kw):
+    worker, audit, risk = worker_with_rule(tmp_path, broker, max_loss_per_trade=200.0, max_fill_risk_multiple=1.5, **kw)
+    worker.poll_once()
+    pos = audit.get_active_position(SYMBOL)
+    assert pos["status"] == "pending_entry" and pos["initial_stop"] == pytest.approx(70.90)
+    return worker, audit, int(pos["entry_order_id"]), int(pos["quantity"])
+
+
+def test_slipped_fill_moves_the_stop_in(tmp_path, market_open):  # noqa: F811
+    broker = FakeBroker()
+    worker, audit, entry_id, qty = guarded(tmp_path, broker)
+    assert qty == 200                                                 # 200 / 0.80 = 250, in lots of 100
+    broker.fill(entry_id, price=72.50)                               # 1.60 above the stop: 320 at risk, limit 300
+    broker.held = qty
+    worker.monitor_position()
+    pos = audit.get_active_position(SYMBOL)
+    assert pos["status"] == "open"
+    assert pos["initial_stop"] == pytest.approx(72.50 - 300.0 / 200, abs=0.01)
+
+
+def test_slipped_fill_closes_when_set_to_exit(tmp_path, market_open):  # noqa: F811
+    broker = FakeBroker()
+    worker, audit, entry_id, qty = guarded(tmp_path, broker, fill_risk_action="exit")
+    broker.fill(entry_id, price=72.50)
+    broker.held = qty
+    worker.monitor_position()
+    assert broker.held == 0
+    pos = audit.get_active_position(SYMBOL)
+    assert pos is None or pos["status"] in ("closing", "closed")
+
+
+def test_normal_fill_is_left_alone(tmp_path, market_open):  # noqa: F811
+    broker = FakeBroker()
+    worker, audit, entry_id, qty = guarded(tmp_path, broker)
+    broker.fill(entry_id, price=71.75)
+    broker.held = qty
+    worker.monitor_position()
+    assert audit.get_active_position(SYMBOL)["initial_stop"] == pytest.approx(70.90)
