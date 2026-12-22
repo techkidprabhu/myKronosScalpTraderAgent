@@ -16,6 +16,16 @@ that heading to the new version and date, and tag the commit
 ## [Unreleased]
 
 ### Changed
+- **Control Center tidied**: status, broker connections, key figures, Kronos check, positions /
+  activity, pipeline and scalp session first; then a **Controls** group (Who decides trades and
+  Single-stock focus side by side, Pattern filter, CPR levels, Price alerts, Options read, Agent).
+  Long cards fold with the arrow by their title (remembered per browser); Pattern filter starts
+  folded. Tighter card spacing.
+- **CPR levels**: the table scrolls inside the card (header stays put), one line per symbol (the
+  session date shows on hover), a count above / below the band in the header, and the "Did it
+  hold?" scorecard folds away. Price alerts' voice settings fold under "Spoken alerts".
+
+### Changed
 - **The previous-candle stop's 0.5 x ATR floor is on by default**: `risk.prev_candle_min_atr` unset
   (or null) now means 0.5; set 0 to turn the floor off. A 1-cent inside-bar stop on NVDA (21 Dec)
   sized 2,500 shares and lost 7R with the floor left unset.
