@@ -704,7 +704,7 @@ class SymbolWorker:
             return None
         try:
             if df is None:
-                n = cfg.atr_period + 5 if cfg.prev_candle_min_atr else 5
+                n = cfg.atr_period + 5 if self.risk_manager.prev_candle_floor_atr() else 5
                 df = drop_unclosed_bar(bars_to_df(self.broker.get_historical_bars(
                     self.symbol, self.timeframe, n)), self.timeframe)
             last = df.iloc[-1]
@@ -712,7 +712,7 @@ class SymbolWorker:
             logger.exception("Previous candle unavailable for %s", self.symbol)
             return f"previous-candle stop: no closed candle available ({exc})"
         atr = None
-        if cfg.prev_candle_min_atr:
+        if self.risk_manager.prev_candle_floor_atr():
             try:
                 atr = float(atr_series(df, cfg.atr_period).iloc[-1])
                 atr = atr if atr == atr and atr > 0 else None

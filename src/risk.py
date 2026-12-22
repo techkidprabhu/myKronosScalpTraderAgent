@@ -21,6 +21,9 @@ logger = logging.getLogger(__name__)
 STATE_KEY = "risk_state"
 
 
+PREV_CANDLE_MIN_ATR_DEFAULT = 0.5
+
+
 @dataclass
 class RiskConfig:
     max_open_positions: int
@@ -57,7 +60,8 @@ class RiskConfig:
     prev_candle_buffer_pct: float = 0.0
     # Floor for that stop: at least this x ATR(atr_period) from the entry. A
     # small candle (inside bar, doji) otherwise puts the stop inside normal
-    # noise and max_loss_per_trade sizes the trade huge. None = no floor.
+    # noise and max_loss_per_trade sizes the trade huge. On by default
+    # (None / unset = 0.5); 0 turns the floor off.
     prev_candle_min_atr: float | None = None
     # Entry-fill guard: when the actual fill leaves more than this x
     # max_loss_per_trade at risk (a slipped fill, a stop kept at a level),
@@ -386,10 +390,16 @@ class RiskManager:
         if not dist > 0:
             return (f"the previous candle's {side} ({level:g}) is not "
                     f"{'below' if direction == 'BUY' else 'above'} the entry ({entry:g})")
-        if c.prev_candle_min_atr and atr and atr > 0 and dist < atr * c.prev_candle_min_atr:
-            dist = atr * float(c.prev_candle_min_atr)
+        floor = self.prev_candle_floor_atr()
+        if floor and atr and atr > 0 and dist < atr * floor:
+            dist = atr * floor
             level = entry - dist if direction == "BUY" else entry + dist
         return level, dist, dist * float(c.prev_candle_target_r or 3.0)
+
+    def prev_candle_floor_atr(self) -> float:
+        """The previous-candle stop's floor in ATRs: the setting, 0.5 when unset, 0 = off."""
+        v = self.config.prev_candle_min_atr
+        return PREV_CANDLE_MIN_ATR_DEFAULT if v is None else max(0.0, float(v))
 
     def fill_risk_check(self, direction: str, fill: float, stop: float, quantity: float,
                         value_per_point: float = 1.0) -> dict | None:

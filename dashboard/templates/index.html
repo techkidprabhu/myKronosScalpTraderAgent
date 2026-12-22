@@ -3338,7 +3338,7 @@
         const bars = RM.mode === "live" ? RM.live.bars : null;
         const last = bars && bars.length ? bars[bars.length - 1] : null;
         let dist = last ? (RM.dir === "BUY" ? P - last.low : last.high - P) + buf : atrEst * 0.5 + buf;
-        const minAtr = rmNumOr(c["risk.prev_candle_min_atr"], 0);
+        const minAtr = rmNumOr(c["risk.prev_candle_min_atr"], 0.5);   // unset = the 0.5 default; 0 = off
         if (dist > 0 && minAtr > 0 && dist < atrEst * minAtr) dist = atrEst * minAtr;
         if (dist > 0) { S = dist; prevNote = last ? "live" : "example"; }
         else prevNote = "past";
@@ -4285,7 +4285,7 @@
         rmField("risk.stop_from_prev_candle", "Stop at the previous candle", "low for BUY / high for SELL of the last closed candle; replaces the stop and target above") +
         rmField("risk.prev_candle_target_r", "Previous-candle target = R ×", "3 = three times the distance to the candle") +
         rmField("risk.prev_candle_buffer_pct", "Previous-candle buffer %", "extra room beyond the candle, e.g. 0.02; 0 = exactly at it") +
-        rmField("risk.prev_candle_min_atr", "Previous-candle stop: at least × ATR", "e.g. 0.5 - a smaller candle's stop is pushed out to this; empty = none") +
+        rmField("risk.prev_candle_min_atr", "Previous-candle stop: at least × ATR", "a smaller candle's stop is pushed out to this; empty = 0.5 (default), 0 = no floor") +
         rmField("risk.max_fill_risk_multiple", "Fill guard × max loss", "e.g. 1.5 - if the fill leaves more at risk, the stop moves in (or the trade closes: Config tab)") +
         rmField("risk.stop_atr_multiple", "Stop = ATR ×", "replaces the stop above") +
         rmField("risk.atr_period", "ATR period", "bars (default 14)") +

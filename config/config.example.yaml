@@ -350,8 +350,8 @@ risk:
   prev_candle_buffer_pct: 0.0       # e.g. 0.02 = a little room beyond the low / high
   # Floor for that stop: at least this x ATR(atr_period) from the entry, so a
   # small candle (inside bar, doji) can't put the stop inside the noise and
-  # size the trade huge. e.g. 0.5. null = no floor.
-  prev_candle_min_atr: null
+  # size the trade huge. null / unset = 0.5 (the default); 0 = no floor.
+  prev_candle_min_atr: 0.5
   # Entry-fill guard: if the actual fill leaves more than this x
   # max_loss_per_trade at the stop (a slipped fill), "tighten" moves the stop
   # in to that limit, "exit" closes the position at once. e.g. 1.5. null = off.

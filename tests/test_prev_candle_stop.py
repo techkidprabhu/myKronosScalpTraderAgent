@@ -172,3 +172,14 @@ def test_normal_fill_is_left_alone(tmp_path, market_open):  # noqa: F811
     broker.held = qty
     worker.monitor_position()
     assert audit.get_active_position(SYMBOL)["initial_stop"] == pytest.approx(70.90)
+
+
+def test_floor_is_on_by_default_and_zero_turns_it_off():
+    r = rm(stop_from_prev_candle=True)                               # prev_candle_min_atr unset
+    assert r.prev_candle_floor_atr() == 0.5
+    # NVDA, 21 Dec: inside bar low 141.97, entry 141.98, ATR 0.2477 -> 1c stop, 2500 shares
+    level, d, _ = r.prev_candle_levels("BUY", 141.98, 141.97, 142.05, atr=0.2477)
+    assert d == pytest.approx(0.12385) and level == pytest.approx(141.85615)
+    r.config.prev_candle_min_atr = 0
+    assert r.prev_candle_floor_atr() == 0
+    assert r.prev_candle_levels("BUY", 141.98, 141.97, 142.05, atr=0.2477)[1] == pytest.approx(0.01)

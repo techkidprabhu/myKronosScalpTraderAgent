@@ -285,7 +285,8 @@ SECTIONS = [
          "help": "Extra room beyond the candle's low / high, e.g. 0.02. 0 = exactly at it"}),
         ("risk.prev_candle_min_atr", "Previous-candle stop: at least \u00d7 ATR", "float", {"min": 0, "max": 5, "nullable": True,
          "help": "A stop closer than this many ATRs is pushed out to it, e.g. 0.5. Stops a small candle "
-                 "(inside bar, doji) putting the stop inside the noise and sizing the trade huge. Empty = no floor"}),
+                 "(inside bar, doji) putting the stop inside the noise and sizing the trade huge. "
+                 "Empty = 0.5 (the default); 0 = no floor"}),
         ("risk.max_fill_risk_multiple", "Fill guard: max risk after the fill = \u00d7 max loss per trade", "float", {"min": 1, "max": 10, "nullable": True,
          "help": "If the actual fill leaves more than this x max_loss_per_trade at the stop (a slipped fill), "
                  "the action below runs. e.g. 1.5. Empty = off"}),

@@ -15,6 +15,11 @@ that heading to the new version and date, and tag the commit
 
 ## [Unreleased]
 
+### Changed
+- **The previous-candle stop's 0.5 x ATR floor is on by default**: `risk.prev_candle_min_atr` unset
+  (or null) now means 0.5; set 0 to turn the floor off. A 1-cent inside-bar stop on NVDA (21 Dec)
+  sized 2,500 shares and lost 7R with the floor left unset.
+
 ### Added
 - **Floor under the previous-candle stop** (`risk.prev_candle_min_atr`, off by default): a stop
   closer than that many ATRs is pushed out to it, so a small candle (inside bar, doji) can't put the
