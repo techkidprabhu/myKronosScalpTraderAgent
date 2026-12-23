@@ -338,6 +338,21 @@ class RiskManager:
         self.state.trades_today += 1
         self._save()
 
+    def mark_trade_unfilled(self, epic: str, submitted_ts: float | None = None):
+        """An entry ended with nothing filled: it no longer counts towards
+        max_trades_per_day (it was counted when submitted, so pending orders
+        can't slip past the limit). Only if it was submitted on the current
+        trading day. The cooldown since the submission still applies."""
+        self._roll_day()
+        if self.state.trades_today <= 0:
+            return
+        if submitted_ts:
+            day = datetime.fromtimestamp(float(submitted_ts), self.tz).date().isoformat()
+            if day != self.state.trading_day:
+                return
+        self.state.trades_today -= 1
+        self._save()
+
     def entry_window_reason(self, session_minutes: tuple | None) -> str | None:
         """Why a new entry is outside the allowed window, or None."""
         c = self.config

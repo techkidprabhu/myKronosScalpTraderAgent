@@ -15,6 +15,19 @@ that heading to the new version and date, and tag the commit
 
 ## [Unreleased]
 
+### Fixed
+- **Kronos Scorecard had only about a day of history**: the snapshots table was cut to its newest
+  2,000 rows on every write (about 25 hours on moomoo, 1.3 hours on IG). Now `scanning` rows (each
+  candle's price, which the 30-day scorecard reads) are kept 35 days and other stages 3 days,
+  pruned every 500 writes, with the newest 2,000 rows always kept and an 800,000-row ceiling.
+- **Software exits booked the last price instead of the fill**: after a market close the agent read
+  the order straight away. It now waits up to 6 s for the broker's fill (a partial fill's average
+  after that, the last price only as a logged estimate).
+- **Scalp session (VWAP, opening range) restarted at 00:00 UTC**: it now starts at the market's own
+  midnight - New York for US and IG (as the indicator VWAP already did), Kolkata for NSE, and so on.
+- **Unfilled entries used up `max_trades_per_day`**: an entry that expires or is cancelled with
+  nothing filled gives its count back (same trading day only); the cooldown still runs.
+
 ### Changed
 - **Control Center tidied**: status, broker connections, key figures, Kronos check, positions /
   activity, pipeline and scalp session first; then a **Controls** group (Who decides trades and

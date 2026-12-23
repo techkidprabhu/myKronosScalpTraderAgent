@@ -35,7 +35,7 @@ class IGLikeBroker(FakeBroker):
     MARKET_FOR_AT_PRICE_ENTRIES = True
 
 
-def _at_market_setup(df, settings):
+def _at_market_setup(df, settings, **kw):
     last = float(df["close"].iloc[-1])
     return Setup("ready", "VWAP pullback long", entry=last, stop=last - 2, target=last + 4, quality=0,
                  direction="BUY", details={"setup": "VWAP pullback", "breakout": str(df.index[-1])})
