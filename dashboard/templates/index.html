@@ -287,264 +287,6 @@
         </div>
       </section>
 
-      <section class="cc-card pa-card" id="pa-card" aria-labelledby="pa-h">
-        <div class="cc-card-head">
-          <h2 id="pa-h">Price alerts</h2>
-          <span class="cc-muted" id="pa-sub">Loading…</span>
-        </div>
-        <form class="pa-form" id="pa-form" onsubmit="paAdd(event)" autocomplete="off">
-          <label class="pa-f"><span>Symbol</span>
-            <input id="pa-symbol" class="form-control" list="pa-symbols" maxlength="64" required placeholder="US.AAPL or * for all positions"></label>
-          <datalist id="pa-symbols"></datalist>
-          <label class="pa-f"><span>When</span>
-            <select id="pa-kind" class="form-control" onchange="paKind()">
-              <option value="above">price goes above</option>
-              <option value="below">price goes below</option>
-              <option value="near_stop">position nears its stop</option>
-              <option value="near_target">position nears its target</option>
-            </select></label>
-          <label class="pa-f pa-num"><span id="pa-level-l">Price</span>
-            <input id="pa-level" class="form-control" type="number" step="any" min="0" required></label>
-          <label class="pa-f"><span>Repeat</span>
-            <select id="pa-cool" class="form-control" title="After it fires, the alert speaks again when price crosses back and fires again - at most this often">
-              <option value="0">once</option><option value="5">every 5 min at most</option>
-              <option value="15" selected>every 15 min at most</option><option value="30">every 30 min at most</option>
-              <option value="60">every hour at most</option></select></label>
-          <label class="pa-f pa-note"><span>Note (spoken too)</span>
-            <input id="pa-note" class="form-control" maxlength="120" placeholder="optional"></label>
-          <button type="submit" class="btn btn-primary pa-add">Add alert</button>
-        </form>
-        <div class="pa-list" id="pa-list"></div>
-        <div class="pa-speech">
-          <div class="pa-sp-row">
-            <label class="pa-toggle"><input type="checkbox" id="pa-sp-on" onchange="paSpeech({enabled: this.checked})">
-              Speak on the agent's computer</label>
-            <select id="pa-sp-engine" class="form-control" aria-label="Voice engine" onchange="paSpeech({engine: this.value})">
-              <option value="auto">auto voice</option><option value="piper">Piper</option><option value="espeak">espeak-ng</option>
-              <option value="spd-say">speech-dispatcher</option><option value="say">macOS say</option></select>
-            <label class="pa-mini">Volume <input type="range" id="pa-sp-vol" min="10" max="100" step="10" onchange="paSpeech({volume: +this.value})"></label>
-            <label class="pa-mini">Quiet <input type="time" id="pa-sp-qf" onchange="paSpeech({quiet_from: this.value})"> –
-              <input type="time" id="pa-sp-qt" onchange="paSpeech({quiet_to: this.value})"></label>
-            <button type="button" class="btn btn-sm" onclick="paTest()">Test voice</button>
-          </div>
-          <div class="pa-sp-row pa-piper">
-            <label class="pa-mini">Piper voice
-              <input id="pa-sp-model" class="form-control" placeholder="models/piper/en_US-amy-medium.onnx (blank = first in models/piper/)"
-                     onchange="paSpeech({piper_model: this.value.trim()})" spellcheck="false"></label>
-          </div>
-          <div class="pa-sp-note" id="pa-sp-note"></div>
-          <div class="pa-sp-row">
-            <label class="pa-toggle"><input type="checkbox" id="pa-br-on" onchange="paBrowser(this.checked)">
-              Also speak in this browser</label>
-            <span class="cc-muted pa-mini">This device reads out alerts from every broker while this tab is open.</span>
-          </div>
-        </div>
-        <div class="pa-events" id="pa-events"></div>
-      </section>
-
-      <section class="cc-card ar-card" id="ar-card" aria-labelledby="ar-h">
-        <div class="tm-row">
-          <div class="tm-title">
-            <h2 id="ar-h">Agent</h2>
-            <p class="cc-muted" id="ar-explain">Loading…</p>
-          </div>
-          <div class="ar-actions">
-            <button type="button" class="btn btn-sm" id="ar-agent" onclick="arRestart('agent')" disabled>Restart agent</button>
-            <button type="button" class="btn btn-sm" id="ar-all" onclick="arRestart('all')" disabled>Restart agent &amp; dashboard</button>
-          </div>
-        </div>
-        <p class="ar-status" id="ar-status" role="status" aria-live="polite" hidden></p>
-      </section>
-
-      <section class="cc-card tm-card" id="tm-card" aria-labelledby="tm-h">
-        <div class="tm-row">
-          <div class="tm-title">
-            <h2 id="tm-h">Who decides trades</h2>
-            <p class="cc-muted" id="tm-explain">Loading…</p>
-          </div>
-          <div class="tm-switch" role="radiogroup" aria-labelledby="tm-h">
-            <button type="button" role="radio" id="tm-kronos" aria-checked="true" onclick="tmSet('kronos')">Kronos model</button>
-            <button type="button" role="radio" id="tm-skill-kronos" aria-checked="false" onclick="tmSet('skill_kronos')">Skill + Kronos</button>
-            <button type="button" role="radio" id="tm-skill" aria-checked="false" onclick="tmSet('skill')">Skill file</button>
-          </div>
-        </div>
-        <div class="tm-row tm-file-row">
-          <label class="cc-muted" for="tm-file">Skill file</label>
-          <select id="tm-file" onchange="tmFileChanged()"></select>
-          <span class="cc-muted" id="tm-file-note"></span>
-        </div>
-        <div id="tm-setups" class="tm-setups" hidden></div>
-      </section>
-
-      <section class="cc-card tm-card fm-card" id="fm-card" aria-labelledby="fm-h">
-        <div class="tm-row">
-          <div class="tm-title">
-            <h2 id="fm-h">Single-stock focus</h2>
-            <p class="cc-muted" id="fm-explain">Loading…</p>
-          </div>
-          <div class="tm-switch" role="radiogroup" aria-labelledby="fm-h">
-            <button type="button" role="radio" id="fm-off" aria-checked="true" onclick="fmSet(false)">Scan all picks</button>
-            <button type="button" role="radio" id="fm-on" aria-checked="false" onclick="fmSet(true)">Focus on one</button>
-          </div>
-        </div>
-        <div id="fm-now" class="fm-now" hidden></div>
-        <div id="fm-cands" class="tm-setups" hidden></div>
-      </section>
-
-      <section class="cc-card tm-card pfl-card" id="pfl-card" aria-labelledby="pfl-h">
-        <div class="tm-row">
-          <div class="tm-title">
-            <h2 id="pfl-h">Pattern filter</h2>
-            <p class="cc-muted" id="pfl-explain">Loading…</p>
-          </div>
-          <div class="tm-switch" role="radiogroup" aria-labelledby="pfl-h">
-            <button type="button" role="radio" id="pfl-off" aria-checked="true" onclick="pflSwitch(false)">Every pattern</button>
-            <button type="button" role="radio" id="pfl-on" aria-checked="false" onclick="pflSwitch(true)">Only the ones I pick</button>
-          </div>
-        </div>
-        <div class="pfl-tools">
-          <label>Record of the last <select id="pfl-days" onchange="pflLoad()">
-            <option value="7">7 days</option><option value="30" selected>30 days</option><option value="90">90 days</option></select></label>
-          <button type="button" class="btn-sm" id="pfl-test" onclick="pflLoad(true)">Test on stored candles</button>
-          <button type="button" class="btn-sm" id="pfl-suggest" onclick="pflSuggest()">Pick the suggested ones</button>
-          <span class="pfl-spacer"></span>
-          <span class="cc-muted" id="pfl-dirty" hidden>Unsaved changes</span>
-          <button type="button" class="btn-sm" id="pfl-revert" onclick="pflRevert()" hidden>Undo</button>
-          <button type="button" class="btn-sm pfl-save" id="pfl-save" onclick="pflSave()" disabled>Save picks</button>
-        </div>
-        <p class="cc-muted pfl-note" id="pfl-testinfo" hidden></p>
-        <div class="scr-wrap"><table class="cc-mini-table pfl-table" id="pfl-table" data-name="Pattern filter" data-sort="off">
-          <thead><tr>
-            <th scope="col"><span class="sr-only">Allowed</span></th>
-            <th scope="col">Pattern</th>
-            <th scope="col">Suggestion</th>
-            <th scope="col" title="Every time it fired here, traded or not: how often the close 1, 2 and 3 candles later had moved the pattern's way">Went its way after 1 · 2 · 3 candles</th>
-            <th scope="col" title="The same check run over stored candles (Test on stored candles)">Stored-candle test</th>
-            <th scope="col" title="Signals of this pattern Kronos was asked about, and how many it confirmed at your threshold">Kronos confirmed</th>
-            <th scope="col" title="Closed trades opened on this pattern">Trades won</th>
-            <th scope="col" class="num">P&amp;L</th>
-          </tr></thead>
-          <tbody id="pfl-body"><tr><td colspan="8" class="cc-muted">Loading…</td></tr></tbody>
-        </table></div>
-        <p class="cc-muted pfl-note" id="pfl-rules"></p>
-      </section>
-
-      <section class="cc-card ov-card" id="ov-card" aria-labelledby="ov-h" hidden>
-        <div class="cc-card-head">
-          <h2 id="ov-h">Options read <span class="cc-muted">· NSE option chain, analysis only</span></h2>
-          <span class="ov-controls">
-            <select id="ov-under" class="form-control" aria-label="Underlying" onchange="ovLoad()"></select>
-            <input id="ov-custom" class="form-control" placeholder="or any F&amp;O stock" aria-label="Any F&amp;O stock" maxlength="20"
-                   onkeydown="if(event.key==='Enter'){ovLoad(this.value.trim().toUpperCase());}">
-            <select id="ov-exp" class="form-control" aria-label="Expiry" onchange="ovLoad(null, true)"></select>
-            <button type="button" class="btn btn-sm" onclick="ovLoad(null, true, true)">Refresh</button>
-          </span>
-        </div>
-        <p class="cc-muted" id="ov-status" style="margin:0 0 10px">Loading…</p>
-        <div id="ov-body" hidden>
-          <div class="ov-top">
-            <div class="ov-mood">
-              <div class="ov-mood-label" id="ov-mood-label"></div>
-              <div class="ov-gauge" role="meter" aria-label="Options mood" aria-valuemin="-100" aria-valuemax="100" id="ov-gauge">
-                <span class="ov-needle" id="ov-needle"></span>
-              </div>
-              <div class="ov-gauge-scale"><span>Strong bear</span><span>Neutral</span><span>Strong bull</span></div>
-              <div class="cc-muted" id="ov-conf"></div>
-            </div>
-            <div class="ov-tiles" id="ov-tiles"></div>
-          </div>
-          <div class="ov-cols">
-            <div>
-              <h3 class="cc-sub-h">Why this read</h3>
-              <ul class="ov-reasons" id="ov-reasons"></ul>
-              <p class="cc-muted ov-note" id="ov-notes"></p>
-            </div>
-            <div>
-              <h3 class="cc-sub-h">Open interest by strike <span class="cc-muted">· puts left, calls right</span></h3>
-              <div id="ov-oi" class="ov-oi"></div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section class="cc-card" id="cpr-card" aria-labelledby="cpr-h">
-        <div class="cc-card-head">
-          <h2 id="cpr-h">CPR levels <span class="cc-muted">· watching only</span></h2>
-          <span class="cc-muted" id="cpr-sub"></span>
-        </div>
-        <p class="cc-muted" id="cpr-explain" style="margin:0 0 10px">Loading…</p>
-        <div class="scr-wrap" id="cpr-levels-wrap" hidden><table class="cc-mini-table" id="cpr-levels" data-name="CPR levels" data-sort="off">
-          <thead><tr><th>Symbol</th><th title="Last price against the band: above TC, inside, below BC">Price</th><th>Pivot</th><th>TC / BC</th><th title="Band width as % of the pivot; narrow / wide against this symbol's last sessions">Width</th><th title="Today's band against yesterday's (Ochoa's two-day relationship)">Vs yesterday</th><th>R1 / S1</th></tr></thead>
-          <tbody id="cpr-levels-body"></tbody>
-        </table></div>
-        <div id="cpr-score" hidden>
-          <h3 class="cc-sub-h" style="margin-top:14px">Did it hold? Past sessions on these symbols</h3>
-          <p class="kq-verdict" id="cpr-verdict"></p>
-          <div class="scr-wrap"><table class="cc-mini-table" id="cpr-score-table" data-name="CPR scorecard" data-sort="off">
-            <thead><tr><th>Sessions</th><th>Days</th><th title="Day's high-low range divided by the average range of the 14 days before">Size vs avg</th><th title="Range at least the average and the close in the top or bottom quarter of the day">Trend days</th><th>Reached R1 or S1</th><th>Traded into the band</th><th>Closed above TC</th><th>Closed below BC</th></tr></thead>
-            <tbody id="cpr-score-body"></tbody>
-          </table></div>
-        </div>
-      </section>
-
-      <section class="cc-card sc-card" id="sc-card" aria-labelledby="sc-h">
-        <div class="tm-row">
-          <div class="tm-title"><h2 id="sc-h">Scalp session today</h2>
-            <p class="cc-muted" id="sc-rules">—</p></div>
-        </div>
-        <div class="sc-kpis">
-          <div><span class="cc-muted">Trades</span><b id="sc-trades">—</b><span class="cc-muted" id="sc-wl"></span></div>
-          <div><span class="cc-muted">Win rate</span><b id="sc-win">—</b><span class="cc-muted" id="sc-avg"></span></div>
-          <div><span class="cc-muted">Average R</span><b id="sc-r">—</b><span class="cc-muted">per closed trade</span></div>
-          <div><span class="cc-muted">Average hold</span><b id="sc-hold">—</b><span class="cc-muted" id="sc-rate"></span></div>
-        </div>
-        <div class="sc-exits" id="sc-exits"></div>
-        <div class="sc-cols">
-          <div><h3 class="kr-gates-h">Open scalps</h3><ul class="sc-list" id="sc-open"><li class="cc-muted">None</li></ul></div>
-          <div><h3 class="kr-gates-h">Last closed</h3><ul class="sc-list" id="sc-last"><li class="cc-muted">None yet today</li></ul></div>
-        </div>
-      </section>
-
-      <div class="cq">
-      <section class="cc-card kr-hero" id="kr-hero" aria-labelledby="kr-hero-h">
-        <div class="kr-main">
-          <div class="kr-head">
-            <h2 id="kr-hero-h" class="kr-sym">Latest Kronos check</h2>
-            <span class="kr-price" id="kr-price"></span>
-            <span class="cc-muted" id="kr-sig"></span>
-            <label class="chart-live-toggle kr-live-toggle" data-tip="Moves this chart's last candle with every price change the agent receives, about twice a second. The same switch as Live ticks on the Live Terminal. Display only." data-tip-name="live ticks"><input type="checkbox" id="kr-live"> Live ticks</label>
-            <span id="kr-live-state" class="chart-live-state" aria-live="polite"></span>
-          </div>
-          <p class="cc-muted kr-explain" id="kr-explain">Waiting for the agent's first Kronos check.</p>
-          <div class="kr-chart" id="kr-chart"></div>
-          <div class="kr-chart-foot" id="kr-chart-foot"></div>
-        </div>
-        <aside class="kr-verdict" aria-label="Kronos verdict">
-          <div class="kr-gauge-row">
-            <svg class="kr-gauge" viewBox="0 0 120 120" role="img" id="kr-gauge" aria-label="Kronos confidence">
-              <circle cx="60" cy="60" r="50" class="kr-gauge-bg"></circle>
-              <circle cx="60" cy="60" r="50" class="kr-gauge-fg" id="kr-gauge-fg" stroke-dasharray="0 314.2" transform="rotate(-90 60 60)"></circle>
-              <line x1="60" y1="4" x2="60" y2="20" class="kr-gauge-tick" id="kr-gauge-tick"></line>
-              <text x="60" y="68" text-anchor="middle" class="kr-gauge-num" id="kr-gauge-num">–</text>
-            </svg>
-            <div>
-              <div class="kr-verdict-text" id="kr-verdict-text">No signal yet</div>
-              <div class="cc-muted" id="kr-verdict-sub"></div>
-            </div>
-          </div>
-          <div>
-            <h3 class="kr-gates-h">How the signal went through the agent</h3>
-            <ol class="kr-gates" id="kr-gates"></ol>
-          </div>
-          <div class="kr-actions">
-            <button type="button" class="btn btn-sm btn-primary" id="kr-redraw" onclick="krHeroForecast(true)" disabled>Draw forecast again</button>
-            <button type="button" class="btn btn-sm" id="kr-open" onclick="krOpenChart()" disabled>Open chart</button>
-            <button type="button" class="btn btn-sm" onclick="switchTab('decisions')">Decision log</button>
-          </div>
-        </aside>
-      </section>
-      </div>
-
       <section class="cc-kpis" aria-label="Key figures">
         <div class="cc-tile cc-tile-click" id="cc-today-tile" role="button" tabindex="0" aria-expanded="false"
              aria-controls="cc-today-detail" title="Show what makes up today's P&amp;L"
@@ -634,14 +376,45 @@
         <div class="cc-muted" id="scr-note" style="margin-top:10px"></div>
       </section>
 
-      <section class="cc-card" aria-label="Agent pipeline today">
-        <div class="cc-card-head">
-          <h2>What the agent did today</h2>
-          <span class="cc-muted">Signals flowing through each gate · counts since midnight exchange time</span>
+      <div class="cq">
+      <section class="cc-card kr-hero" id="kr-hero" aria-labelledby="kr-hero-h">
+        <div class="kr-main">
+          <div class="kr-head">
+            <h2 id="kr-hero-h" class="kr-sym">Latest Kronos check</h2>
+            <span class="kr-price" id="kr-price"></span>
+            <span class="cc-muted" id="kr-sig"></span>
+            <label class="chart-live-toggle kr-live-toggle" data-tip="Moves this chart's last candle with every price change the agent receives, about twice a second. The same switch as Live ticks on the Live Terminal. Display only." data-tip-name="live ticks"><input type="checkbox" id="kr-live"> Live ticks</label>
+            <span id="kr-live-state" class="chart-live-state" aria-live="polite"></span>
+          </div>
+          <p class="cc-muted kr-explain" id="kr-explain">Waiting for the agent's first Kronos check.</p>
+          <div class="kr-chart" id="kr-chart"></div>
+          <div class="kr-chart-foot" id="kr-chart-foot"></div>
         </div>
-        <div class="cc-pipe" id="cc-pipe"></div>
-        <div class="cc-reasons" id="cc-reasons"></div>
+        <aside class="kr-verdict" aria-label="Kronos verdict">
+          <div class="kr-gauge-row">
+            <svg class="kr-gauge" viewBox="0 0 120 120" role="img" id="kr-gauge" aria-label="Kronos confidence">
+              <circle cx="60" cy="60" r="50" class="kr-gauge-bg"></circle>
+              <circle cx="60" cy="60" r="50" class="kr-gauge-fg" id="kr-gauge-fg" stroke-dasharray="0 314.2" transform="rotate(-90 60 60)"></circle>
+              <line x1="60" y1="4" x2="60" y2="20" class="kr-gauge-tick" id="kr-gauge-tick"></line>
+              <text x="60" y="68" text-anchor="middle" class="kr-gauge-num" id="kr-gauge-num">–</text>
+            </svg>
+            <div>
+              <div class="kr-verdict-text" id="kr-verdict-text">No signal yet</div>
+              <div class="cc-muted" id="kr-verdict-sub"></div>
+            </div>
+          </div>
+          <div>
+            <h3 class="kr-gates-h">How the signal went through the agent</h3>
+            <ol class="kr-gates" id="kr-gates"></ol>
+          </div>
+          <div class="kr-actions">
+            <button type="button" class="btn btn-sm btn-primary" id="kr-redraw" onclick="krHeroForecast(true)" disabled>Draw forecast again</button>
+            <button type="button" class="btn btn-sm" id="kr-open" onclick="krOpenChart()" disabled>Open chart</button>
+            <button type="button" class="btn btn-sm" onclick="switchTab('decisions')">Decision log</button>
+          </div>
+        </aside>
       </section>
+      </div>
 
       <div class="cc-row">
         <section class="cc-card cc-grow" aria-label="Open positions">
@@ -653,6 +426,237 @@
           <ol id="cc-activity" class="cc-activity"><li class="cc-empty">Nothing yet today.</li></ol>
         </section>
       </div>
+
+      <section class="cc-card" aria-label="Agent pipeline today">
+        <div class="cc-card-head">
+          <h2>What the agent did today</h2>
+          <span class="cc-muted">Signals flowing through each gate · counts since midnight exchange time</span>
+        </div>
+        <div class="cc-pipe" id="cc-pipe"></div>
+        <div class="cc-reasons" id="cc-reasons"></div>
+      </section>
+
+      <section class="cc-card sc-card" id="sc-card" aria-labelledby="sc-h">
+        <div class="tm-row">
+          <div class="tm-title"><h2 id="sc-h">Scalp session today</h2>
+            <p class="cc-muted" id="sc-rules">—</p></div>
+        </div>
+        <div class="sc-kpis">
+          <div><span class="cc-muted">Trades</span><b id="sc-trades">—</b><span class="cc-muted" id="sc-wl"></span></div>
+          <div><span class="cc-muted">Win rate</span><b id="sc-win">—</b><span class="cc-muted" id="sc-avg"></span></div>
+          <div><span class="cc-muted">Average R</span><b id="sc-r">—</b><span class="cc-muted">per closed trade</span></div>
+          <div><span class="cc-muted">Average hold</span><b id="sc-hold">—</b><span class="cc-muted" id="sc-rate"></span></div>
+        </div>
+        <div class="sc-exits" id="sc-exits"></div>
+        <div class="sc-cols">
+          <div><h3 class="kr-gates-h">Open scalps</h3><ul class="sc-list" id="sc-open"><li class="cc-muted">None</li></ul></div>
+          <div><h3 class="kr-gates-h">Last closed</h3><ul class="sc-list" id="sc-last"><li class="cc-muted">None yet today</li></ul></div>
+        </div>
+      </section>
+
+      <h2 class="cc-group-h" id="cc-controls-h">Controls <span class="cc-muted">· how the agent picks and manages trades, alerts and tools</span></h2>
+
+      <div class="cc-pair">
+      <section class="cc-card tm-card" id="tm-card" aria-labelledby="tm-h">
+        <div class="tm-row">
+          <div class="tm-title">
+            <h2 id="tm-h">Who decides trades</h2>
+            <p class="cc-muted" id="tm-explain">Loading…</p>
+          </div>
+          <div class="tm-switch" role="radiogroup" aria-labelledby="tm-h">
+            <button type="button" role="radio" id="tm-kronos" aria-checked="true" onclick="tmSet('kronos')">Kronos model</button>
+            <button type="button" role="radio" id="tm-skill-kronos" aria-checked="false" onclick="tmSet('skill_kronos')">Skill + Kronos</button>
+            <button type="button" role="radio" id="tm-skill" aria-checked="false" onclick="tmSet('skill')">Skill file</button>
+          </div>
+        </div>
+        <div class="tm-row tm-file-row">
+          <label class="cc-muted" for="tm-file">Skill file</label>
+          <select id="tm-file" onchange="tmFileChanged()"></select>
+          <span class="cc-muted" id="tm-file-note"></span>
+        </div>
+        <div id="tm-setups" class="tm-setups" hidden></div>
+      </section>
+      <section class="cc-card tm-card fm-card" id="fm-card" aria-labelledby="fm-h">
+        <div class="tm-row">
+          <div class="tm-title">
+            <h2 id="fm-h">Single-stock focus</h2>
+            <p class="cc-muted" id="fm-explain">Loading…</p>
+          </div>
+          <div class="tm-switch" role="radiogroup" aria-labelledby="fm-h">
+            <button type="button" role="radio" id="fm-off" aria-checked="true" onclick="fmSet(false)">Scan all picks</button>
+            <button type="button" role="radio" id="fm-on" aria-checked="false" onclick="fmSet(true)">Focus on one</button>
+          </div>
+        </div>
+        <div id="fm-now" class="fm-now" hidden></div>
+        <div id="fm-cands" class="tm-setups" hidden></div>
+      </section>
+      </div>
+
+      <section data-fold="closed" class="cc-card tm-card pfl-card" id="pfl-card" aria-labelledby="pfl-h">
+        <div class="tm-row">
+          <div class="tm-title">
+            <h2 id="pfl-h">Pattern filter</h2>
+            <p class="cc-muted" id="pfl-explain">Loading…</p>
+          </div>
+          <div class="tm-switch" role="radiogroup" aria-labelledby="pfl-h">
+            <button type="button" role="radio" id="pfl-off" aria-checked="true" onclick="pflSwitch(false)">Every pattern</button>
+            <button type="button" role="radio" id="pfl-on" aria-checked="false" onclick="pflSwitch(true)">Only the ones I pick</button>
+          </div>
+        </div>
+        <div class="pfl-tools">
+          <label>Record of the last <select id="pfl-days" onchange="pflLoad()">
+            <option value="7">7 days</option><option value="30" selected>30 days</option><option value="90">90 days</option></select></label>
+          <button type="button" class="btn-sm" id="pfl-test" onclick="pflLoad(true)">Test on stored candles</button>
+          <button type="button" class="btn-sm" id="pfl-suggest" onclick="pflSuggest()">Pick the suggested ones</button>
+          <span class="pfl-spacer"></span>
+          <span class="cc-muted" id="pfl-dirty" hidden>Unsaved changes</span>
+          <button type="button" class="btn-sm" id="pfl-revert" onclick="pflRevert()" hidden>Undo</button>
+          <button type="button" class="btn-sm pfl-save" id="pfl-save" onclick="pflSave()" disabled>Save picks</button>
+        </div>
+        <p class="cc-muted pfl-note" id="pfl-testinfo" hidden></p>
+        <div class="scr-wrap"><table class="cc-mini-table pfl-table" id="pfl-table" data-name="Pattern filter" data-sort="off">
+          <thead><tr>
+            <th scope="col"><span class="sr-only">Allowed</span></th>
+            <th scope="col">Pattern</th>
+            <th scope="col">Suggestion</th>
+            <th scope="col" title="Every time it fired here, traded or not: how often the close 1, 2 and 3 candles later had moved the pattern's way">Went its way after 1 · 2 · 3 candles</th>
+            <th scope="col" title="The same check run over stored candles (Test on stored candles)">Stored-candle test</th>
+            <th scope="col" title="Signals of this pattern Kronos was asked about, and how many it confirmed at your threshold">Kronos confirmed</th>
+            <th scope="col" title="Closed trades opened on this pattern">Trades won</th>
+            <th scope="col" class="num">P&amp;L</th>
+          </tr></thead>
+          <tbody id="pfl-body"><tr><td colspan="8" class="cc-muted">Loading…</td></tr></tbody>
+        </table></div>
+        <p class="cc-muted pfl-note" id="pfl-rules"></p>
+      </section>
+
+      <section data-fold="open" class="cc-card" id="cpr-card" aria-labelledby="cpr-h">
+        <div class="cc-card-head">
+          <h2 id="cpr-h">CPR levels <span class="cc-muted">· watching only</span></h2>
+          <span class="cc-muted" id="cpr-sub"></span>
+        </div>
+        <p class="cc-muted" id="cpr-explain" style="margin:0 0 10px">Loading…</p>
+        <div class="scr-wrap cpr-scroll" id="cpr-levels-wrap" hidden><table class="cc-mini-table" id="cpr-levels" data-name="CPR levels" data-sort="off">
+          <thead><tr><th>Symbol</th><th title="Last price against the band: above TC, inside, below BC">Price</th><th>Pivot</th><th>TC / BC</th><th title="Band width as % of the pivot; narrow / wide against this symbol's last sessions">Width</th><th title="Today's band against yesterday's (Ochoa's two-day relationship)">Vs yesterday</th><th>R1 / S1</th></tr></thead>
+          <tbody id="cpr-levels-body"></tbody>
+        </table></div>
+        <details id="cpr-score" class="cc-sub-fold" hidden>
+          <summary class="cc-sub-h">Did it hold? Past sessions on these symbols</summary>
+          <p class="kq-verdict" id="cpr-verdict"></p>
+          <div class="scr-wrap"><table class="cc-mini-table" id="cpr-score-table" data-name="CPR scorecard" data-sort="off">
+            <thead><tr><th>Sessions</th><th>Days</th><th title="Day's high-low range divided by the average range of the 14 days before">Size vs avg</th><th title="Range at least the average and the close in the top or bottom quarter of the day">Trend days</th><th>Reached R1 or S1</th><th>Traded into the band</th><th>Closed above TC</th><th>Closed below BC</th></tr></thead>
+            <tbody id="cpr-score-body"></tbody>
+          </table></div>
+        </details>
+      </section>
+
+      <section data-fold="open" class="cc-card pa-card" id="pa-card" aria-labelledby="pa-h">
+        <div class="cc-card-head">
+          <h2 id="pa-h">Price alerts</h2>
+          <span class="cc-muted" id="pa-sub">Loading…</span>
+        </div>
+        <form class="pa-form" id="pa-form" onsubmit="paAdd(event)" autocomplete="off">
+          <label class="pa-f"><span>Symbol</span>
+            <input id="pa-symbol" class="form-control" list="pa-symbols" maxlength="64" required placeholder="US.AAPL or * for all positions"></label>
+          <datalist id="pa-symbols"></datalist>
+          <label class="pa-f"><span>When</span>
+            <select id="pa-kind" class="form-control" onchange="paKind()">
+              <option value="above">price goes above</option>
+              <option value="below">price goes below</option>
+              <option value="near_stop">position nears its stop</option>
+              <option value="near_target">position nears its target</option>
+            </select></label>
+          <label class="pa-f pa-num"><span id="pa-level-l">Price</span>
+            <input id="pa-level" class="form-control" type="number" step="any" min="0" required></label>
+          <label class="pa-f"><span>Repeat</span>
+            <select id="pa-cool" class="form-control" title="After it fires, the alert speaks again when price crosses back and fires again - at most this often">
+              <option value="0">once</option><option value="5">every 5 min at most</option>
+              <option value="15" selected>every 15 min at most</option><option value="30">every 30 min at most</option>
+              <option value="60">every hour at most</option></select></label>
+          <label class="pa-f pa-note"><span>Note (spoken too)</span>
+            <input id="pa-note" class="form-control" maxlength="120" placeholder="optional"></label>
+          <button type="submit" class="btn btn-primary pa-add">Add alert</button>
+        </form>
+        <div class="pa-list" id="pa-list"></div>
+        <details class="pa-speech cc-sub-fold" id="pa-speech">
+          <summary class="cc-sub-h">Spoken alerts <span class="cc-muted" id="pa-speech-sum"></span></summary>
+          <div class="pa-sp-row">
+            <label class="pa-toggle"><input type="checkbox" id="pa-sp-on" onchange="paSpeech({enabled: this.checked})">
+              Speak on the agent's computer</label>
+            <select id="pa-sp-engine" class="form-control" aria-label="Voice engine" onchange="paSpeech({engine: this.value})">
+              <option value="auto">auto voice</option><option value="piper">Piper</option><option value="espeak">espeak-ng</option>
+              <option value="spd-say">speech-dispatcher</option><option value="say">macOS say</option></select>
+            <label class="pa-mini">Volume <input type="range" id="pa-sp-vol" min="10" max="100" step="10" onchange="paSpeech({volume: +this.value})"></label>
+            <label class="pa-mini">Quiet <input type="time" id="pa-sp-qf" onchange="paSpeech({quiet_from: this.value})"> –
+              <input type="time" id="pa-sp-qt" onchange="paSpeech({quiet_to: this.value})"></label>
+            <button type="button" class="btn btn-sm" onclick="paTest()">Test voice</button>
+          </div>
+          <div class="pa-sp-row pa-piper">
+            <label class="pa-mini">Piper voice
+              <input id="pa-sp-model" class="form-control" placeholder="models/piper/en_US-amy-medium.onnx (blank = first in models/piper/)"
+                     onchange="paSpeech({piper_model: this.value.trim()})" spellcheck="false"></label>
+          </div>
+          <div class="pa-sp-note" id="pa-sp-note"></div>
+          <div class="pa-sp-row">
+            <label class="pa-toggle"><input type="checkbox" id="pa-br-on" onchange="paBrowser(this.checked)">
+              Also speak in this browser</label>
+            <span class="cc-muted pa-mini">This device reads out alerts from every broker while this tab is open.</span>
+          </div>
+        </details>
+        <div class="pa-events" id="pa-events"></div>
+      </section>
+
+      <section data-fold="open" class="cc-card ov-card" id="ov-card" aria-labelledby="ov-h" hidden>
+        <div class="cc-card-head">
+          <h2 id="ov-h">Options read <span class="cc-muted">· NSE option chain, analysis only</span></h2>
+          <span class="ov-controls">
+            <select id="ov-under" class="form-control" aria-label="Underlying" onchange="ovLoad()"></select>
+            <input id="ov-custom" class="form-control" placeholder="or any F&amp;O stock" aria-label="Any F&amp;O stock" maxlength="20"
+                   onkeydown="if(event.key==='Enter'){ovLoad(this.value.trim().toUpperCase());}">
+            <select id="ov-exp" class="form-control" aria-label="Expiry" onchange="ovLoad(null, true)"></select>
+            <button type="button" class="btn btn-sm" onclick="ovLoad(null, true, true)">Refresh</button>
+          </span>
+        </div>
+        <p class="cc-muted" id="ov-status" style="margin:0 0 10px">Loading…</p>
+        <div id="ov-body" hidden>
+          <div class="ov-top">
+            <div class="ov-mood">
+              <div class="ov-mood-label" id="ov-mood-label"></div>
+              <div class="ov-gauge" role="meter" aria-label="Options mood" aria-valuemin="-100" aria-valuemax="100" id="ov-gauge">
+                <span class="ov-needle" id="ov-needle"></span>
+              </div>
+              <div class="ov-gauge-scale"><span>Strong bear</span><span>Neutral</span><span>Strong bull</span></div>
+              <div class="cc-muted" id="ov-conf"></div>
+            </div>
+            <div class="ov-tiles" id="ov-tiles"></div>
+          </div>
+          <div class="ov-cols">
+            <div>
+              <h3 class="cc-sub-h">Why this read</h3>
+              <ul class="ov-reasons" id="ov-reasons"></ul>
+              <p class="cc-muted ov-note" id="ov-notes"></p>
+            </div>
+            <div>
+              <h3 class="cc-sub-h">Open interest by strike <span class="cc-muted">· puts left, calls right</span></h3>
+              <div id="ov-oi" class="ov-oi"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="cc-card ar-card" id="ar-card" aria-labelledby="ar-h">
+        <div class="tm-row">
+          <div class="tm-title">
+            <h2 id="ar-h">Agent</h2>
+            <p class="cc-muted" id="ar-explain">Loading…</p>
+          </div>
+          <div class="ar-actions">
+            <button type="button" class="btn btn-sm" id="ar-agent" onclick="arRestart('agent')" disabled>Restart agent</button>
+            <button type="button" class="btn btn-sm" id="ar-all" onclick="arRestart('all')" disabled>Restart agent &amp; dashboard</button>
+          </div>
+        </div>
+        <p class="ar-status" id="ar-status" role="status" aria-live="polite" hidden></p>
+      </section>
     </div>
 
     <div id="tab-terminal" class="tab-panel">
@@ -6317,17 +6321,19 @@
       ex.textContent = syms.length
         ? "Today's Central Pivot Range from each symbol's previous session. Above TC reads bullish, below BC bearish, inside is balance. Narrow bands are watched for trend days, wide ones for ranges."
         : "Waiting for the agent to store daily candles (it checks every 5 minutes, a few symbols at a time).";
-      document.getElementById("cpr-sub").textContent = syms.length ? `${syms.length} symbol${syms.length === 1 ? "" : "s"}` : "";
+      const above = syms.filter(x => x.location === "above").length, below = syms.filter(x => x.location === "below").length;
+      document.getElementById("cpr-sub").textContent = syms.length
+        ? `${syms.length} symbol${syms.length === 1 ? "" : "s"} · ${above} above TC · ${below} below BC · levels from each one's last session (hover a symbol)` : "";
       wrap.hidden = !syms.length;
       const loc = { above: '<span class="tm-pill tm-ready">above TC</span>', below: '<span class="tm-pill tm-open">below BC</span>', inside: '<span class="tm-pill">inside</span>' };
       const wcls = { narrow: '<span class="tm-pill tm-ready">narrow</span>', wide: '<span class="tm-pill">wide</span>', normal: "normal", unknown: '<span class="cc-muted">too few days</span>' };
       document.getElementById("cpr-levels-body").innerHTML = syms.map(s =>
-        `<tr><td><b>${esc(s.symbol)}</b><div class="cc-muted">from ${esc(s.based_on)}</div></td>` +
-        `<td>${s.location ? loc[s.location] : '<span class="cc-muted">–</span>'}${s.price != null ? `<div class="mono cc-muted">${cprNum(s.price)}</div>` : ""}</td>` +
-        `<td class="mono">${cprNum(s.P)}</td><td class="mono">${cprNum(s.TC)}<br>${cprNum(s.BC)}</td>` +
-        `<td><span class="mono">${Number(s.width_pct).toFixed(3)}%</span><br>${wcls[s.width_class] || esc(s.width_class)}</td>` +
-        `<td>${esc(s.relationship_label || "–")}${s.bias ? `<div class="cc-muted">bias ${s.bias > 0 ? "+" : ""}${s.bias}</div>` : ""}</td>` +
-        `<td class="mono">${cprNum(s.R1)}<br>${cprNum(s.S1)}</td></tr>`).join("");
+        `<tr><td title="Levels from the ${esc(s.based_on)} session"><b>${esc(s.symbol)}</b></td>` +
+        `<td>${s.location ? loc[s.location] : '<span class="cc-muted">–</span>'}${s.price != null ? ` <span class="mono cc-muted">${cprNum(s.price)}</span>` : ""}</td>` +
+        `<td class="mono">${cprNum(s.P)}</td><td class="mono">${cprNum(s.TC)} / ${cprNum(s.BC)}</td>` +
+        `<td><span class="mono">${Number(s.width_pct).toFixed(3)}%</span> ${wcls[s.width_class] || esc(s.width_class)}</td>` +
+        `<td>${esc(s.relationship_label || "–")}${s.bias ? ` <span class="cc-muted">(${s.bias > 0 ? "+" : ""}${s.bias})</span>` : ""}</td>` +
+        `<td class="mono">${cprNum(s.R1)} / ${cprNum(s.S1)}</td></tr>`).join("");
       const box = document.getElementById("cpr-score");
       box.hidden = !all.days;
       if (all.days) {
@@ -6353,6 +6359,36 @@
     }
     loadCpr();
     setInterval(() => { if (!document.hidden) loadCpr(); }, 60000);
+
+    // ---- Control Center: fold long cards (state kept per browser) ----------
+    function ccFolds() {
+      document.querySelectorAll("#tab-command-center [data-fold]").forEach(card => {
+        const head = card.querySelector(":scope > .cc-card-head, :scope > .tm-row");
+        const h2 = card.querySelector("h2");
+        if (!head || !h2 || head.querySelector(".cc-fold-btn")) return;
+        head.classList.add("cc-fold-head");
+        const key = `cc-fold:${card.id}`;
+        let folded = card.dataset.fold === "closed";
+        try { const v = localStorage.getItem(key); if (v !== null) folded = v === "1"; } catch (e) {}
+        const btn = document.createElement("button");
+        btn.type = "button"; btn.className = "cc-fold-btn";
+        btn.setAttribute("aria-controls", card.id);
+        const name = h2.childNodes[0] ? h2.childNodes[0].textContent.trim() : "card";
+        const apply = () => {
+          card.classList.toggle("cc-folded", folded);
+          btn.setAttribute("aria-expanded", String(!folded));
+          btn.title = folded ? `Show ${name}` : `Hide ${name}`;
+          btn.setAttribute("aria-label", btn.title);
+        };
+        btn.addEventListener("click", () => {
+          folded = !folded; apply();
+          try { localStorage.setItem(key, folded ? "1" : "0"); } catch (e) {}
+        });
+        h2.prepend(btn);
+        apply();
+      });
+    }
+    ccFolds();
 
     // ---- Options read (NSE option chain - analysis only) --------------------
     let ovUnder = null, ovExp = "", ovTimer = null;
@@ -7647,6 +7683,8 @@
           </div></div>`;
       }).join("") : `<div class="cc-muted pa-empty">No alerts yet. Add one above - for example US.AAPL above 245, or * near stop within 0.3%.</div>`;
       document.getElementById("pa-sp-on").checked = !!sp.enabled;
+      const spSum = document.getElementById("pa-speech-sum");
+      if (spSum) spSum.textContent = sp.enabled ? `· on, ${sp.engine || "auto"} voice` : "· off";
       document.getElementById("pa-sp-engine").value = sp.engine || "auto";
       document.getElementById("pa-sp-vol").value = sp.volume ?? 100;
       document.getElementById("pa-sp-qf").value = sp.quiet_from || "";
