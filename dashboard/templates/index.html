@@ -260,33 +260,6 @@
         <div class="cc-live" id="cc-live"><span class="cc-live-dot"></span><span id="cc-live-text">Connecting…</span></div>
       </section>
 
-      <section class="cc-card bc-card" id="bc-card" aria-labelledby="bc-h" hidden>
-        <div class="cc-card-head">
-          <h2 id="bc-h">Broker connections</h2>
-          <span class="cc-muted" id="bc-sub">Checking…</span>
-        </div>
-        <div class="bc-tiles" id="bc-tiles"></div>
-        <div class="bc-kite" id="bc-kite" hidden>
-          <div class="bc-kite-head">
-            <h3>Zerodha daily login</h3>
-            <span class="cc-muted">Kite tokens expire every morning (~06:00 IST)</span>
-            <span id="bc-kite-state"></span>
-          </div>
-          <ol class="bc-kite-steps">
-            <li>Open the Kite login and sign in (password + 2FA).</li>
-            <li>Kite sends you to your app's redirect URL - copy that whole address from the browser bar.</li>
-            <li>Paste it here and connect. Same as running <code>python kite_login.py</code>.</li>
-          </ol>
-          <div class="bc-kite-row">
-            <button type="button" class="btn btn-primary" onclick="kiteOpen()">Open Kite login</button>
-            <input id="kite-token" type="text" placeholder="https://...?request_token=...&amp;action=login&amp;status=success"
-                   autocomplete="off" spellcheck="false" aria-label="Kite redirect URL or request token">
-            <button type="button" class="btn btn-success" id="kite-connect" onclick="kiteConnect()">Connect</button>
-          </div>
-          <div class="bc-kite-msg" id="kite-msg" role="status"></div>
-        </div>
-      </section>
-
       <section class="cc-kpis" aria-label="Key figures">
         <div class="cc-tile cc-tile-click" id="cc-today-tile" role="button" tabindex="0" aria-expanded="false"
              aria-controls="cc-today-detail" title="Show what makes up today's P&amp;L"
@@ -347,33 +320,24 @@
         <div id="cc-today-body"></div>
       </section>
 
-      <section class="cc-card" id="scr-card" aria-label="Screener ranking" hidden>
+      <div class="cc-row">
+        <section class="cc-card cc-grow" aria-label="Open positions">
+          <div class="cc-card-head"><h2>Open positions</h2><button class="cc-link" type="button" onclick="switchTab('positions')">All positions →</button></div>
+          <div id="cc-positions" class="cc-positions"><div class="cc-empty">No open positions.</div></div>
+        </section>
+        <section class="cc-card cc-grow" aria-label="Activity">
+          <div class="cc-card-head"><h2>Activity</h2><span class="cc-muted">newest first</span></div>
+          <ol id="cc-activity" class="cc-activity"><li class="cc-empty">Nothing yet today.</li></ol>
+        </section>
+      </div>
+
+      <section class="cc-card" aria-label="Agent pipeline today">
         <div class="cc-card-head">
-          <h2><span id="scr-title">Stock ranking</span> <span class="cc-muted" id="scr-mode"></span></h2>
-          <span class="cc-muted" id="scr-sub"></span>
+          <h2>What the agent did today</h2>
+          <span class="cc-muted">Signals flowing through each gate · counts since midnight exchange time</span>
         </div>
-        <div class="cc-muted ig24-status" id="scr-stream" hidden></div>
-        <div class="scr-wrap tk-tall"><table class="cc-mini-table scr-table" id="scr-table" data-name="Screener ranking">
-          <thead id="scr-head"><tr>
-            <th>#</th><th>Symbol</th>
-            <th class="scr-mom" hidden title="Move since today's open, and the same move as a share of the stock's normal daily range (1.0× = a whole normal day already). PDH / PDL = broke yesterday's high / low">Since open</th>
-            <th class="scr-mom" hidden title="The stock's sector, and how much stronger (+) or weaker (−) than the whole list it is moving today, in normal-range units">Sector</th>
-            <th class="scr-fut" hidden title="Near-month stock futures: today's price change with the change in open interest since the last session. Long buildup / short covering lean up; short buildup / long unwinding lean down">Futures OI</th>
-            <th class="scr-cpr" hidden title="Today's Central Pivot Range from yesterday's daily candle: the two-day relationship (bias) and where the price is against the band">CPR today</th>
-            <th class="scr-base" hidden title="Base-and-breakout stage on DAILY candles">Daily stage</th>
-            <th class="scr-base" hidden title="The base's highest close, and how far the last close is from it">Pivot</th>
-            <th class="scr-base" hidden title="Relative strength rating 1-99 against the other screened symbols (40% last 3 months, 20% each 6, 9, 12 months)">RS</th>
-            <th class="scr-sc" title="Weighted blend of the three readings, 0 to 100">Score</th>
-            <th class="scr-sc" title="Return over the lookback minus the benchmark's return">Rel. strength</th>
-            <th class="scr-sc" title="Recent volume vs the usual. 1.0 = normal">Rel. volume</th>
-            <th class="scr-sc" title="How tight the Bollinger bands are vs this symbol's own history. 100 = tightest">Squeeze</th>
-            <th title="Average true range as % of price">ATR %</th>
-            <th>Scanned</th>
-            <th id="scr-from-h" hidden>From</th>
-          </tr></thead>
-          <tbody id="scr-body"></tbody>
-        </table></div>
-        <div class="cc-muted" id="scr-note" style="margin-top:10px"></div>
+        <div class="cc-pipe" id="cc-pipe"></div>
+        <div class="cc-reasons" id="cc-reasons"></div>
       </section>
 
       <div class="cq">
@@ -416,24 +380,31 @@
       </section>
       </div>
 
-      <div class="cc-row">
-        <section class="cc-card cc-grow" aria-label="Open positions">
-          <div class="cc-card-head"><h2>Open positions</h2><button class="cc-link" type="button" onclick="switchTab('positions')">All positions →</button></div>
-          <div id="cc-positions" class="cc-positions"><div class="cc-empty">No open positions.</div></div>
-        </section>
-        <section class="cc-card cc-grow" aria-label="Activity">
-          <div class="cc-card-head"><h2>Activity</h2><span class="cc-muted">newest first</span></div>
-          <ol id="cc-activity" class="cc-activity"><li class="cc-empty">Nothing yet today.</li></ol>
-        </section>
-      </div>
-
-      <section class="cc-card" aria-label="Agent pipeline today">
+      <section class="cc-card bc-card" id="bc-card" aria-labelledby="bc-h" hidden>
         <div class="cc-card-head">
-          <h2>What the agent did today</h2>
-          <span class="cc-muted">Signals flowing through each gate · counts since midnight exchange time</span>
+          <h2 id="bc-h">Broker connections</h2>
+          <span class="cc-muted" id="bc-sub">Checking…</span>
         </div>
-        <div class="cc-pipe" id="cc-pipe"></div>
-        <div class="cc-reasons" id="cc-reasons"></div>
+        <div class="bc-tiles" id="bc-tiles"></div>
+        <div class="bc-kite" id="bc-kite" hidden>
+          <div class="bc-kite-head">
+            <h3>Zerodha daily login</h3>
+            <span class="cc-muted">Kite tokens expire every morning (~06:00 IST)</span>
+            <span id="bc-kite-state"></span>
+          </div>
+          <ol class="bc-kite-steps">
+            <li>Open the Kite login and sign in (password + 2FA).</li>
+            <li>Kite sends you to your app's redirect URL - copy that whole address from the browser bar.</li>
+            <li>Paste it here and connect. Same as running <code>python kite_login.py</code>.</li>
+          </ol>
+          <div class="bc-kite-row">
+            <button type="button" class="btn btn-primary" onclick="kiteOpen()">Open Kite login</button>
+            <input id="kite-token" type="text" placeholder="https://...?request_token=...&amp;action=login&amp;status=success"
+                   autocomplete="off" spellcheck="false" aria-label="Kite redirect URL or request token">
+            <button type="button" class="btn btn-success" id="kite-connect" onclick="kiteConnect()">Connect</button>
+          </div>
+          <div class="bc-kite-msg" id="kite-msg" role="status"></div>
+        </div>
       </section>
 
       <section class="cc-card sc-card" id="sc-card" aria-labelledby="sc-h">
@@ -452,6 +423,35 @@
           <div><h3 class="kr-gates-h">Open scalps</h3><ul class="sc-list" id="sc-open"><li class="cc-muted">None</li></ul></div>
           <div><h3 class="kr-gates-h">Last closed</h3><ul class="sc-list" id="sc-last"><li class="cc-muted">None yet today</li></ul></div>
         </div>
+      </section>
+
+      <section class="cc-card" id="scr-card" aria-label="Screener ranking" hidden>
+        <div class="cc-card-head">
+          <h2><span id="scr-title">Stock ranking</span> <span class="cc-muted" id="scr-mode"></span></h2>
+          <span class="cc-muted" id="scr-sub"></span>
+        </div>
+        <div class="cc-muted ig24-status" id="scr-stream" hidden></div>
+        <div class="scr-wrap tk-tall"><table class="cc-mini-table scr-table" id="scr-table" data-name="Screener ranking">
+          <thead id="scr-head"><tr>
+            <th>#</th><th>Symbol</th>
+            <th class="scr-mom" hidden title="Move since today's open, and the same move as a share of the stock's normal daily range (1.0× = a whole normal day already). PDH / PDL = broke yesterday's high / low">Since open</th>
+            <th class="scr-mom" hidden title="The stock's sector, and how much stronger (+) or weaker (−) than the whole list it is moving today, in normal-range units">Sector</th>
+            <th class="scr-fut" hidden title="Near-month stock futures: today's price change with the change in open interest since the last session. Long buildup / short covering lean up; short buildup / long unwinding lean down">Futures OI</th>
+            <th class="scr-cpr" hidden title="Today's Central Pivot Range from yesterday's daily candle: the two-day relationship (bias) and where the price is against the band">CPR today</th>
+            <th class="scr-base" hidden title="Base-and-breakout stage on DAILY candles">Daily stage</th>
+            <th class="scr-base" hidden title="The base's highest close, and how far the last close is from it">Pivot</th>
+            <th class="scr-base" hidden title="Relative strength rating 1-99 against the other screened symbols (40% last 3 months, 20% each 6, 9, 12 months)">RS</th>
+            <th class="scr-sc" title="Weighted blend of the three readings, 0 to 100">Score</th>
+            <th class="scr-sc" title="Return over the lookback minus the benchmark's return">Rel. strength</th>
+            <th class="scr-sc" title="Recent volume vs the usual. 1.0 = normal">Rel. volume</th>
+            <th class="scr-sc" title="How tight the Bollinger bands are vs this symbol's own history. 100 = tightest">Squeeze</th>
+            <th title="Average true range as % of price">ATR %</th>
+            <th>Scanned</th>
+            <th id="scr-from-h" hidden>From</th>
+          </tr></thead>
+          <tbody id="scr-body"></tbody>
+        </table></div>
+        <div class="cc-muted" id="scr-note" style="margin-top:10px"></div>
       </section>
 
       <h2 class="cc-group-h" id="cc-controls-h">Controls <span class="cc-muted">· how the agent picks and manages trades, alerts and tools</span></h2>
@@ -7542,6 +7542,8 @@
         const sel = document.getElementById("broker-switch");
         if (!list.some(b => b.name === currentBroker)) currentBroker = "";
         const showing = currentBroker || data.current;
+        window._shownBroker = showing;
+        if (window._lastKite !== undefined) kiteState(window._lastKite);
         const auto = data.auto, autoB = auto && list.find(b => b.name === auto.name);
         window._brokerAutoPick = autoB ? autoB.name : "";
         if (BROKER_AUTO && autoB && autoB.name !== showing) {
@@ -7757,9 +7759,13 @@
     // Zerodha daily login - same flow as kite_login.py (and AiTradecall's dashboard)
     let kiteOpenedByUser = false;
     function kiteState(k) {
+      window._lastKite = k;
       const box = document.getElementById("bc-kite");
       if (!k || !k.keys) { box.hidden = true; return; }
-      if (!k.fresh && !kiteOpenedByUser) box.hidden = false;      // no token for today: show it
+      // No token for today: open it by itself only while Zerodha is the broker shown
+      // (header picker); otherwise the tile's "Log in" button opens it.
+      const zShown = String(window._shownBroker || "").toLowerCase() === "zerodha";
+      if (!kiteOpenedByUser) box.hidden = k.fresh || !zShown;
       document.getElementById("bc-kite-state").innerHTML = k.fresh
         ? `<span class="badge success bc-mode">token saved ${fmtTime(new Date(k.saved_at * 1000), true)}</span>`
         : `<span class="badge warning bc-mode">login needed</span>`;
