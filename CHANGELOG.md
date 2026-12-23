@@ -15,6 +15,12 @@ that heading to the new version and date, and tag the commit
 
 ## [Unreleased]
 
+### Changed
+- **Control Center order**: key figures, Open positions / Activity, What the agent did today,
+  Latest Kronos check, Broker connections, Scalp session, Stock ranking, then Controls.
+- **Zerodha daily login** opens by itself only while Zerodha is the broker shown in the header;
+  otherwise the Zerodha tile's Log in button opens it.
+
 ### Fixed
 - **Kronos Scorecard had only about a day of history**: the snapshots table was cut to its newest
   2,000 rows on every write (about 25 hours on moomoo, 1.3 hours on IG). Now `scanning` rows (each
