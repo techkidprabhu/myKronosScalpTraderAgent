@@ -250,11 +250,12 @@ class Setup:
                 "target": self.target, "quality": self.quality, "direction": self.direction, **self.details}
 
 
-def find_setup(df: pd.DataFrame, s) -> Setup:
-    """The current setup on the closed candles in df (newest last)."""
+def find_setup(df: pd.DataFrame, s, tz=None) -> Setup:
+    """The current setup on the closed candles in df (newest last). `tz` is
+    the market's time zone, for where a session starts (scalp setups)."""
     if s.strategy == "scalp_vwap_orb":
         from src import scalp_engine
-        return scalp_engine.find_setup(df, s, Setup)
+        return scalp_engine.find_setup(df, s, Setup, tz=tz)
     if df is None or len(df) < 2 * s.swing_candles + 4:
         return Setup("none", "not enough candles")
     b = _Bars(df, s)
@@ -378,12 +379,12 @@ class ExitSignal:
 
 
 def exit_signal(df: pd.DataFrame, s, opened_at: str | None, direction: str = "BUY",
-                setup: str | None = None) -> ExitSignal | None:
+                setup: str | None = None, tz=None) -> ExitSignal | None:
     """Exit for an open skill trade, judged on the newest closed candle.
     `setup` is the scalp model that opened it (some exits apply to some only)."""
     if s.strategy == "scalp_vwap_orb":
         from src import scalp_engine
-        return scalp_engine.exit_signal(df, s, opened_at, direction, ExitSignal, setup=setup)
+        return scalp_engine.exit_signal(df, s, opened_at, direction, ExitSignal, setup=setup, tz=tz)
     if df is None or len(df) < 3:
         return None
     b = _Bars(df, s)

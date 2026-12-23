@@ -21,9 +21,20 @@ restart: the risk manager's daily P&L / halt flag / per-symbol cooldowns,
 and the last bar each symbol worker has already processed.
 """
 import json
+import logging
 import sqlite3
 import time
 from pathlib import Path
+
+
+logger = logging.getLogger(__name__)
+
+# snapshots retention (see AuditLog.prune_snapshots)
+SNAPSHOT_SCANNING_DAYS = 35      # the Kronos Scorecard scores 30 days of verdicts
+SNAPSHOT_OTHER_DAYS = 3          # pipeline / monitoring detail for the dashboard
+SNAPSHOT_MIN_RECENT = 2000
+SNAPSHOT_MAX_ROWS = 800_000
+SNAPSHOT_PRUNE_EVERY = 500
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS decisions (
@@ -221,12 +232,36 @@ class AuditLog:
             (time.time(), symbol, price, stage, json.dumps(details or {})),
         )
         self.conn.commit()
-        # Keep the table bounded - a dashboard only needs recent history.
-        self.conn.execute(
-            "DELETE FROM snapshots WHERE id NOT IN "
-            "(SELECT id FROM snapshots ORDER BY id DESC LIMIT 2000)"
-        )
-        self.conn.commit()
+        self._snap_writes = getattr(self, "_snap_writes", 0) + 1
+        if self._snap_writes % SNAPSHOT_PRUNE_EVERY == 1:
+            self.prune_snapshots()
+
+    def prune_snapshots(self, now: float | None = None) -> None:
+        """Keep the table bounded without losing what the Kronos Scorecard
+        reads: 'scanning' rows (each candle's price) are kept
+        SNAPSHOT_SCANNING_DAYS, every other stage SNAPSHOT_OTHER_DAYS. The
+        newest SNAPSHOT_MIN_RECENT rows are always kept, and the table never
+        grows past SNAPSHOT_MAX_ROWS. Runs every SNAPSHOT_PRUNE_EVERY writes
+        (it used to delete down to 2,000 rows on every write - about a day of
+        history, so the 30-day scorecard had almost nothing to score)."""
+        now = time.time() if now is None else now
+        try:
+            row = self.conn.execute("SELECT id FROM snapshots ORDER BY id DESC LIMIT 1 OFFSET ?",
+                                    (SNAPSHOT_MIN_RECENT - 1,)).fetchone()
+            if row is None:
+                return
+            floor = row[0]                       # ids below this may go
+            self.conn.execute("DELETE FROM snapshots WHERE id < ? AND stage = 'scanning' AND ts < ?",
+                              (floor, now - SNAPSHOT_SCANNING_DAYS * 86400))
+            self.conn.execute("DELETE FROM snapshots WHERE id < ? AND (stage IS NULL OR stage != 'scanning') AND ts < ?",
+                              (floor, now - SNAPSHOT_OTHER_DAYS * 86400))
+            cap = self.conn.execute("SELECT id FROM snapshots ORDER BY id DESC LIMIT 1 OFFSET ?",
+                                    (SNAPSHOT_MAX_ROWS - 1,)).fetchone()
+            if cap is not None:
+                self.conn.execute("DELETE FROM snapshots WHERE id < ?", (cap[0],))
+            self.conn.commit()
+        except sqlite3.Error:
+            logger.warning("Pruning snapshots failed", exc_info=True)
 
     # ---- position / trailing-stop state ----
 

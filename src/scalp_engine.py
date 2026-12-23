@@ -124,9 +124,18 @@ def parse_setups(value) -> tuple[set, list]:
     return chosen, unknown
 
 
-def _session(df: pd.DataFrame) -> pd.DataFrame:
-    """Today's candles: those on the same calendar day as the newest one."""
+def _session(df: pd.DataFrame, tz=None) -> pd.DataFrame:
+    """Today's candles: those on the same calendar day as the newest one, in
+    the market's own time zone `tz` (bars arrive as naive UTC - see
+    bars_to_df). Without tz the day is the index's own (UTC), as before -
+    for a US session that is the same day, but a 24-hour market (IG forex,
+    indices) would otherwise restart VWAP / ORB at 00:00 UTC."""
     idx = pd.DatetimeIndex(df.index)
+    if tz is not None:
+        try:
+            idx = (idx.tz_localize("UTC") if idx.tz is None else idx).tz_convert(tz)
+        except Exception:  # noqa: BLE001 - fall back to the index's own days
+            idx = pd.DatetimeIndex(df.index)
     day = idx[-1].date()
     return df[np.asarray([d.date() == day for d in idx])]
 
@@ -176,14 +185,14 @@ def _adx(h: np.ndarray, l: np.ndarray, c: np.ndarray, n: int) -> np.ndarray:
     return w(dx.fillna(0)).to_numpy()
 
 
-def find_setup(df: pd.DataFrame, s: ScalpSettings, Setup):
+def find_setup(df: pd.DataFrame, s: ScalpSettings, Setup, tz=None):
     models, _ = parse_setups(s.setups)
     models = models or set(ALIASES["both"])
     if df is None or len(df) < max(s.ema_slow, s.volume_period) + 2:
         return Setup("none", "not enough candles")
     full_c = df["close"].to_numpy(float)
     ema_f, ema_s = _ema(full_c, s.ema_fast), _ema(full_c, s.ema_slow)
-    d = _session(df)
+    d = _session(df, tz)
     n = len(d)
     if n < 2:
         return Setup("none", "the session has just started")
@@ -339,7 +348,7 @@ def _sweep(df, d, s, i, o, h, l, c, buf, long_ok, short_ok, det, make):
 
 
 def exit_signal(df: pd.DataFrame, s: ScalpSettings, opened_at: str | None, direction: str, ExitSignal,
-                setup: str | None = None):
+                setup: str | None = None, tz=None):
     if df is None or len(df) < 2:
         return None
     idx = pd.DatetimeIndex(df.index)
@@ -357,7 +366,7 @@ def exit_signal(df: pd.DataFrame, s: ScalpSettings, opened_at: str | None, direc
     if s.max_hold_candles and since >= s.max_hold_candles:
         return ExitSignal("close_now", f"held {since} candles (max_hold_candles)")
     if s.exit_on_vwap_cross and setup in VWAP_EXIT_SETUPS:
-        d = _session(df)
+        d = _session(df, tz)
         vw = _vwap(d)
         c = float(d["close"].iloc[-1])
         if direction == "BUY" and c < vw[-1]:

@@ -81,6 +81,10 @@ REARM_RETRY_SECONDS = 15 * 60
 # moment). Wait this long for it to settle before deferring a close.
 CANCEL_SETTLE_SECONDS = 3.0
 CANCEL_SETTLE_STEP = 0.5
+# After a software close, how long to wait for the broker to report the fill
+# before booking the last price instead (logged as an estimate).
+CLOSE_FILL_WAIT_SECONDS = 6.0
+CLOSE_FILL_STEP = 0.5
 # A close the agent started (stop, target, flat-by-close) and had to defer
 # because a cancel was still pending. While this is set the cancelled exit
 # orders are NOT re-placed - re-placing them is what blocked the close.
@@ -593,6 +597,13 @@ class SymbolWorker:
             indicators=ind_verdict.short_text() if ind_verdict is not None else None,
         )
 
+    def _market_tz(self):
+        """The market's time zone (where its trading day starts), or None."""
+        try:
+            return market_timezone(self.market)
+        except Exception:  # noqa: BLE001
+            return None
+
     def _indicator_check(self, df: pd.DataFrame, signal, last_close: float):
         """Run the indicator gate. Returns None when disabled, else the
         verdict (already logged; a failed verdict was already reported)."""
@@ -805,7 +816,7 @@ class SymbolWorker:
             self.audit_log.log_snapshot(self.symbol, last_close, "skill_error",
                                         {"file": switch["file"], "problems": problems})
             return
-        setup = skill_strategy.find_setup(df, settings)
+        setup = skill_strategy.find_setup(df, settings, tz=self._market_tz())
         self.audit_log.log_snapshot(self.symbol, last_close, "skill_scan", setup.summary())
         if not setup.ready:
             return
@@ -923,7 +934,7 @@ class SymbolWorker:
         if settings is None:
             return                       # the bracket still protects the trade
         sig = skill_strategy.exit_signal(df, settings, trade.get("opened_bar"), pos["direction"],
-                                         setup=trade.get("setup"))
+                                         setup=trade.get("setup"), tz=self._market_tz())
         if sig is None:
             return
         if sig.kind == "close_now":
@@ -1065,6 +1076,7 @@ class SymbolWorker:
                            self.symbol, pos["entry_order_id"], held)
             return False
         self.audit_log.cancel_pending_entry(self.symbol)
+        self.risk_manager.mark_trade_unfilled(self.symbol, pos.get("opened_ts"))
         self._clear_skill_trade()
         self.audit_log.log_snapshot(self.symbol, None, "entry_gone", {"order": pos["entry_order_id"], "seen_in": where})
         logger.info("%s: entry order %s no longer at the broker and nothing held - record cleared",
@@ -1102,6 +1114,7 @@ class SymbolWorker:
 
         if state["filled"] <= 0:
             self.audit_log.cancel_pending_entry(self.symbol)
+            self.risk_manager.mark_trade_unfilled(self.symbol, pos.get("opened_ts"))
             self._clear_skill_trade()
             self.audit_log.log_snapshot(self.symbol, None, "entry_cancelled", {"status": state["status"]})
             self.reporter.send(f"Entry for <code>{esc(self.symbol)}</code> ended unfilled ({esc(str(state['status']))})")
@@ -1381,15 +1394,37 @@ class SymbolWorker:
                     self._clear_closing()
                     self._rearm_exit_orders(pos, remaining)
                     return
-                fill_price = current_price
-                try:
-                    state = self.broker.get_order_state(close_id)
-                    fill_price = state["avg_fill_price"] or current_price
-                except Exception:
-                    logger.warning("Could not read close fill for %s; using last price for P&L", self.symbol)
-                fills.append((to_close, fill_price))
+                fills.append((to_close, self._close_fill_price(close_id, current_price)))
 
         self._finish_exit(pos, reason, fills or [(size_num(pos["quantity"]), current_price)])
+
+    def _close_fill_price(self, order_id, fallback: float) -> float:
+        """The close order's average fill price, waiting up to
+        CLOSE_FILL_WAIT_SECONDS for the broker to report it. A market close
+        usually fills at once but the broker can take a moment to say so;
+        reading it straight away used to book the last price instead."""
+        waited, state = 0.0, None
+        while True:
+            try:
+                state = self.broker.get_order_state(order_id)
+            except Exception:  # noqa: BLE001
+                logger.warning("Could not read close fill for %s; using last price %s for P&L", self.symbol, fallback)
+                return float(fallback)
+            avg = state.get("avg_fill_price")
+            if avg and (state.get("filled") or 0) > 0 and not state.get("active"):
+                return float(avg)
+            if waited >= CLOSE_FILL_WAIT_SECONDS:
+                break
+            time.sleep(CLOSE_FILL_STEP)
+            waited += CLOSE_FILL_STEP
+        avg = (state or {}).get("avg_fill_price")
+        if avg:
+            logger.warning("%s: close order %s still %s after %.0fs - booking its average fill so far, %s",
+                           self.symbol, order_id, (state or {}).get("status"), waited, avg)
+            return float(avg)
+        logger.warning("%s: close order %s reported no fill within %.0fs - booking the last price %s (estimate)",
+                       self.symbol, order_id, waited, fallback)
+        return float(fallback)
 
     def _settled_state(self, order_id) -> dict:
         """Order state after a cancel, waiting up to CANCEL_SETTLE_SECONDS
