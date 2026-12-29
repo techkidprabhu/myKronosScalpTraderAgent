@@ -43,7 +43,8 @@ except ImportError:  # pragma: no cover
 
 
 METHODS = ("bars", "paths")
-DEFAULT_OPTIONS = {"method": "bars", "paths": 10, "shadow_paths": False, "min_move_pct": 0.0}
+DEFAULT_OPTIONS = {"method": "bars", "paths": 10, "shadow_paths": False, "min_move_pct": 0.0, "min_move_atr": 0.0}
+MIN_MOVE_ATR_PERIOD = 14
 
 
 def kronos_options(cfg: dict | None) -> dict:
@@ -60,6 +61,10 @@ def kronos_options(cfg: dict | None) -> dict:
       min_move_pct: 0           a close only counts as agreeing if it is at
                                 least this % beyond the last close (0 = off);
                                 set it to cover spread + fees
+      min_move_atr: 0           the same in ATRs of the symbol's own candles
+                                (ATR 14), e.g. 0.25: scales by itself - about
+                                0.05 % on a US stock's 3-min candle, 0.01 % on
+                                EUR/USD. With both set, the larger edge counts
     """
     raw = (cfg or {}).get("kronos_scalp") or {}
     out = dict(DEFAULT_OPTIONS)
@@ -74,12 +79,29 @@ def kronos_options(cfg: dict | None) -> dict:
         out["min_move_pct"] = max(0.0, min(5.0, float(raw.get("min_move_pct") or 0.0)))
     except (TypeError, ValueError):
         pass
+    try:
+        out["min_move_atr"] = max(0.0, min(5.0, float(raw.get("min_move_atr") or 0.0)))
+    except (TypeError, ValueError):
+        pass
     return out
+
+
+def min_move_abs(df: pd.DataFrame, min_move_atr: float) -> float:
+    """min_move_atr x ATR(14) of df's candles, in price (0 when off or unknown)."""
+    if not min_move_atr:
+        return 0.0
+    try:
+        from src.kronos_indicators.indicators import atr
+        v = float(atr(df, MIN_MOVE_ATR_PERIOD).iloc[-1])
+        return float(min_move_atr) * v if v == v and v > 0 else 0.0
+    except Exception:  # noqa: BLE001
+        logger.debug("ATR for min_move_atr unavailable", exc_info=True)
+        return 0.0
 
 
 def is_default(opts: dict | None) -> bool:
     o = opts or DEFAULT_OPTIONS
-    return o.get("method", "bars") == "bars" and not o.get("min_move_pct")
+    return o.get("method", "bars") == "bars" and not o.get("min_move_pct") and not o.get("min_move_atr")
 
 
 class KronosAgent:
@@ -187,13 +209,15 @@ class KronosAgent:
         return pred_df
 
     @staticmethod
-    def agreement(pred_close, last_close: float, direction: str, min_move_pct: float = 0.0) -> tuple[bool, float]:
+    def agreement(pred_close, last_close: float, direction: str, min_move_pct: float = 0.0,
+                  min_move: float = 0.0) -> tuple[bool, float]:
         """Share of the forecast closes beyond the last close in the signal's
-        direction, and whether that's a majority. With min_move_pct, a close
-        must be at least that % beyond the last close to count (0 = the
-        original rule)."""
+        direction, and whether that's a majority. With min_move_pct (a % of
+        the last close) or min_move (a price distance, e.g. 0.25 x ATR), a
+        close must be at least that far beyond the last close to count - the
+        larger of the two (0 = the original rule)."""
         deltas = np.asarray(pred_close, dtype=float) - float(last_close)
-        edge = abs(float(last_close)) * float(min_move_pct or 0.0) / 100.0
+        edge = max(abs(float(last_close)) * float(min_move_pct or 0.0) / 100.0, float(min_move or 0.0))
         agree = np.mean(deltas > edge) if direction == "BUY" else np.mean(deltas < -edge)
         return bool(agree > 0.5), float(agree)
 
@@ -224,7 +248,7 @@ class KronosAgent:
         return self.agreement(pred_df["close"].to_numpy(), df["close"].iloc[-1], direction)
 
     def confirm_many(self, jobs: list, forecast_horizon: int, bar_duration=None, method: str = "bars",
-                     paths: int = 10, min_move_pct: float = 0.0) -> list:
+                     paths: int = 10, min_move_pct: float = 0.0, min_move_atr: float = 0.0) -> list:
         """confirm_direction for several symbols that signalled on the same
         candle, in as few model passes as possible: series with the same
         number of candles go through Kronos's own predict_batch together.
@@ -236,7 +260,8 @@ class KronosAgent:
         sample each, in one batched pass) and reports the share whose final
         close is beyond the last close - see kronos_options()."""
         if method == "paths":
-            return self._confirm_paths(jobs, forecast_horizon, bar_duration, paths, min_move_pct)
+            return self._confirm_paths(jobs, forecast_horizon, bar_duration, paths, min_move_pct, min_move_atr)
+        edges = [min_move_abs(df, min_move_atr) for df, _ in jobs]
         out: list = [None] * len(jobs)
         groups: dict[int, list[int]] = {}
         prepared = {}
@@ -257,16 +282,16 @@ class KronosAgent:
                         verbose=self.verbose)
                     for i, pred in zip(idx, preds):
                         out[i] = self.agreement(pred["close"].to_numpy(), jobs[i][0]["close"].iloc[-1], jobs[i][1],
-                                                min_move_pct)
+                                                min_move_pct, edges[i])
                     continue
                 except Exception:  # noqa: BLE001 - fall back to one at a time
                     logger.warning("Kronos batch of %d failed; running them one at a time", len(idx), exc_info=True)
             for i in idx:
                 try:
-                    if min_move_pct:
+                    if min_move_pct or edges[i]:
                         pred = self.forecast(jobs[i][0], forecast_horizon, bar_duration=bar_duration)
                         out[i] = self.agreement(pred["close"].to_numpy(), jobs[i][0]["close"].iloc[-1], jobs[i][1],
-                                                min_move_pct)
+                                                min_move_pct, edges[i])
                     else:
                         out[i] = self.confirm_direction(jobs[i][0], jobs[i][1], forecast_horizon,
                                                         bar_duration=bar_duration)
@@ -274,7 +299,7 @@ class KronosAgent:
                     out[i] = exc
         return out
 
-    def _confirm_paths(self, jobs, forecast_horizon, bar_duration, paths, min_move_pct):
+    def _confirm_paths(self, jobs, forecast_horizon, bar_duration, paths, min_move_pct, min_move_atr=0.0):
         """`paths` independent forecasts per symbol (sample_count=1 each, so
         Kronos doesn't average them away); confidence = share whose close at
         the end of the horizon is beyond the last close (+ min_move_pct)."""
@@ -314,5 +339,6 @@ class KronosAgent:
                         out[i] = exc
         for i, vals in ends.items():
             if out[i] is None:
-                out[i] = self.agreement(vals, jobs[i][0]["close"].iloc[-1], jobs[i][1], min_move_pct)
+                out[i] = self.agreement(vals, jobs[i][0]["close"].iloc[-1], jobs[i][1], min_move_pct,
+                                        min_move_abs(jobs[i][0], min_move_atr))
         return out
