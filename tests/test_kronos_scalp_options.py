@@ -19,7 +19,7 @@ from tests.test_skill_strategy import SETUP, broker_frame, skill_on  # noqa: F40
 def test_defaults_are_the_original_rule():
     assert kronos_options({}) == DEFAULT_OPTIONS and is_default(kronos_options(None))
     o = kronos_options({"kronos_scalp": {"confidence_method": "PATHS", "paths": 500, "min_move_pct": -1}})
-    assert o == {"method": "paths", "paths": 50, "shadow_paths": False, "min_move_pct": 0.0}
+    assert o == {"method": "paths", "paths": 50, "shadow_paths": False, "min_move_pct": 0.0, "min_move_atr": 0.0}
     assert kronos_options({"kronos_scalp": {"confidence_method": "magic"}})["method"] == "bars"
     assert not is_default({"method": "bars", "min_move_pct": 0.05})
 

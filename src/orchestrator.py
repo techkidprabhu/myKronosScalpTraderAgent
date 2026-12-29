@@ -185,6 +185,11 @@ def at_market(entry: float, last_close: float, round_price=None) -> bool:
         return False
 
 
+
+def _atr_kw(o: dict) -> dict:
+    """min_move_atr for confirm_many, only when set (older agents don't take it)."""
+    return {"min_move_atr": o["min_move_atr"]} if o.get("min_move_atr") else {}
+
 class SymbolWorker:
     def __init__(
         self,
@@ -294,7 +299,8 @@ class SymbolWorker:
         if is_default(o):
             return {}
         return {"kronos_method": o["method"], **({"paths": o["paths"]} if o["method"] == "paths" else {}),
-                **({"min_move_pct": o["min_move_pct"]} if o["min_move_pct"] else {})}
+                **({"min_move_pct": o["min_move_pct"]} if o["min_move_pct"] else {}),
+                **({"min_move_atr": o["min_move_atr"]} if o.get("min_move_atr") else {})}
 
     def ask_kronos(self, df: pd.DataFrame, direction: str):
         """Ask Kronos about one signal, honouring the kronos_scalp options.
@@ -309,7 +315,7 @@ class SymbolWorker:
             else:
                 result = self.kronos_agent.confirm_many(
                     [(df, direction)], self.forecast_horizon, bar_duration=self.bar_duration,
-                    method=o["method"], paths=o["paths"], min_move_pct=o["min_move_pct"])[0]
+                    method=o["method"], paths=o["paths"], min_move_pct=o["min_move_pct"], **_atr_kw(o))[0]
         except Exception as exc:  # noqa: BLE001 - reported by the caller
             result = exc
         ms = (time.perf_counter() - t0) * 1000.0
@@ -320,7 +326,7 @@ class SymbolWorker:
                 try:
                     sp = self.kronos_agent.confirm_many(
                         [(df, direction)], self.forecast_horizon, bar_duration=self.bar_duration,
-                        method="paths", paths=o["paths"], min_move_pct=o["min_move_pct"])[0]
+                        method="paths", paths=o["paths"], min_move_pct=o["min_move_pct"], **_atr_kw(o))[0]
                     if isinstance(sp, tuple):
                         extra["paths_confidence"] = round(float(sp[1]), 3)
                 except Exception:  # noqa: BLE001 - recorded only, never affects the trade
@@ -2300,7 +2306,7 @@ class Orchestrator:
                 t0 = time.perf_counter()
                 kw = {"bar_duration": bar}
                 if custom:
-                    kw.update(method=o["method"], paths=o["paths"], min_move_pct=o["min_move_pct"])
+                    kw.update(method=o["method"], paths=o["paths"], min_move_pct=o["min_move_pct"], **_atr_kw(o))
                 try:
                     results = many(jobs, horizon, **kw)
                 except Exception:  # noqa: BLE001
@@ -2318,7 +2324,7 @@ class Orchestrator:
                 if o["shadow_paths"] and o["method"] == "bars":
                     try:          # recorded only: the 'paths' confidence, for the scorecard
                         sp = many(jobs, horizon, bar_duration=bar, method="paths", paths=o["paths"],
-                                  min_move_pct=o["min_move_pct"])
+                                  min_move_pct=o["min_move_pct"], **_atr_kw(o))
                         for k, r in enumerate(sp if isinstance(sp, list) else []):
                             if isinstance(r, tuple):
                                 extras[k]["paths_confidence"] = round(float(r[1]), 3)

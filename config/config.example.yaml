@@ -85,6 +85,11 @@ kronos_scalp:
   # the last close. Set it to cover spread + fees (e.g. 0.05 for a 0.03 %
   # spread plus commission). 0 = off. Can differ per broker.
   min_move_pct: 0
+  # The same in ATRs (ATR 14 of the symbol's own candles), e.g. 0.25. Scales
+  # to each market by itself: about 0.05 % on a US stock's 3-min candle, about
+  # 0.01 % on EUR/USD - a fixed % that suits stocks blocks almost every
+  # IG forex / index signal. With both set, the larger edge counts. 0 = off.
+  min_move_atr: 0
 
 # Indicator confirmation - runs after a candlestick pattern fires and
 # BEFORE Kronos, so setups that fight the indicators are dropped without

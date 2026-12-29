@@ -69,6 +69,9 @@ SECTIONS = [
         ("kronos_scalp.min_move_pct", "Min forecast move (%)", "float", {"min": 0.0, "max": 5.0,
          "help": "A forecast close only counts if it's at least this far beyond the last close. "
                  "Set it to cover spread + fees. Blank or 0 = off (default)"}),
+        ("kronos_scalp.min_move_atr", "Min forecast move (x ATR)", "float", {"min": 0.0, "max": 5.0,
+         "help": "The same in ATRs of the symbol's own candles, e.g. 0.25 - scales by itself (about 0.05% on a US "
+                 "stock's 3-min candle, 0.01% on EUR/USD). With both set, the larger counts. 0 = off (default)"}),
     ]},
     {"id": "selflearning", "title": "Self-learning (fine-tuning Kronos)", "fields": [
         ("finetune.enabled", "Collect candles automatically", "bool", {"scope": "shared",

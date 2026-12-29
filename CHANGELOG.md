@@ -15,6 +15,13 @@ that heading to the new version and date, and tag the commit
 
 ## [Unreleased]
 
+### Added
+- **`kronos_scalp.min_move_atr`** (off by default): Kronos's minimum forecast move in ATRs of the
+  symbol's own candles (ATR 14), e.g. 0.25 - about 0.05% on a US stock's 3-minute candle, about
+  0.01% on EUR/USD. A fixed `min_move_pct` that suits stocks blocked every IG forex / index signal
+  (0 of 354 passed on 28 Dec). With both set, the larger edge counts; recorded with each decision;
+  in the Config tab under Kronos.
+
 ### Changed
 - **Control Center order**: key figures, Open positions / Activity, What the agent did today,
   Latest Kronos check, Broker connections, Scalp session, Stock ranking, then Controls.
