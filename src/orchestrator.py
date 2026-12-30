@@ -84,6 +84,9 @@ CANCEL_SETTLE_STEP = 0.5
 # After a software close, how long to wait for the broker to report the fill
 # before booking the last price instead (logged as an estimate).
 CLOSE_FILL_WAIT_SECONDS = 6.0
+# A position that vanished with no broker history is booked at the live price
+# (an estimate) only if it opened at most this long ago.
+EXTERNAL_ESTIMATE_MAX_AGE = 12 * 3600
 CLOSE_FILL_STEP = 0.5
 # A close the agent started (stop, target, flat-by-close) and had to defer
 # because a cancel was still pending. While this is set the cancelled exit
@@ -185,6 +188,15 @@ def at_market(entry: float, last_close: float, round_price=None) -> bool:
         return False
 
 
+
+
+def _deal_ids_of(pos: dict) -> list:
+    """Deal ids inside IG-style attached exit handles ("STOP:id1,id2")."""
+    out = []
+    for oid in (pos.get("stop_order_id"), pos.get("target_order_id")):
+        if oid and ":" in str(oid):
+            out += [x for x in str(oid).split(":", 1)[1].split(",") if x]
+    return out
 
 def _atr_kw(o: dict) -> dict:
     """min_move_atr for confirm_many, only when set (older agents don't take it)."""
@@ -1533,11 +1545,42 @@ class SymbolWorker:
 
     def close_external(self, pos: dict):
         """The broker no longer holds this position and none of our exit
-        orders filled: it was closed outside the agent (manually, or by
-        another program). Stop tracking it; realised P&L is unknown here."""
+        orders filled. Before writing it off, ask the broker's own history how
+        it closed (IG activity, Tiger filled orders) and book that. If it
+        can't tell and the trade is recent, book the live price as an
+        estimate. Only an old row with no history is closed without P&L -
+        restarts used to lose trades this way (31 of 53 IG cases came within
+        30 minutes of a restart)."""
         for order_id in (pos.get("stop_order_id"), pos.get("target_order_id")):
             if order_id:
                 self._cancel_quietly(order_id)
+        info = None
+        try:
+            info = self.broker.closed_position_info(
+                self.symbol, pos["direction"], float(pos["quantity"]), pos.get("opened_ts"),
+                deal_ids=[pos.get("entry_order_id")] + _deal_ids_of(pos))
+        except Exception:  # noqa: BLE001
+            logger.warning("%s: broker history lookup failed", self.symbol, exc_info=True)
+        qty = size_num(pos["quantity"])
+        if info and info.get("exit"):
+            leg = info.get("leg")
+            reason = "stop-loss" if leg == "STOP" else "target" if leg == "LIMIT" else "closed at the broker"
+            logger.warning("%s: position closed at the broker at %s (%s) - booked from its history",
+                           self.symbol, info["exit"], reason)
+            self._finish_exit(pos, reason, [(qty, float(info["exit"]))])
+            return
+        age = time.time() - float(pos.get("opened_ts") or 0)
+        if pos.get("opened_ts") and age <= EXTERNAL_ESTIMATE_MAX_AGE:
+            try:
+                last = float(self.broker.get_current_price(self.symbol))
+            except Exception:  # noqa: BLE001
+                last = None
+            if last:
+                self._exit_estimated = True
+                logger.warning("%s: closed outside the agent and the broker's history has no price - "
+                               "booking the live price %s (estimate)", self.symbol, last)
+                self._finish_exit(pos, "closed outside the agent", [(qty, last)])
+                return
         self.audit_log.close_position(self.symbol)
         self._clear_closing()
         self._clear_skill_trade()

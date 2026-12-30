@@ -176,6 +176,14 @@ class BrokerClient(ABC):
     def get_account_summary(self) -> dict:
         """{currency, total_assets, cash, market_val, power}"""
 
+    def closed_position_info(self, symbol: str, direction: str, quantity: float, since_ts: float | None,
+                             deal_ids: list | None = None) -> dict | None:
+        """How a position that has gone was closed, from the broker's own
+        history: {"exit": price, "leg": "STOP" | "LIMIT" | None} or None when
+        the broker can't tell. Used before the agent gives up on a position
+        as "closed outside the agent" (e.g. after a restart)."""
+        return None
+
     @abstractmethod
     def get_order_state(self, order_id) -> dict:
         """{status, active, quantity, filled, avg_fill_price}. `active` is

@@ -17,6 +17,7 @@ orchestrator's duplicate/exposure checks match across brokers.
 from __future__ import annotations
 
 import logging
+import time
 import os
 
 import pandas as pd
@@ -255,6 +256,25 @@ class TigerClient(BrokerClient):
             "filled": int(order.filled or 0),
             "avg_fill_price": _num(order.avg_fill_price) or None,
         }
+
+    def closed_position_info(self, symbol, direction, quantity, since_ts, deal_ids=None) -> dict | None:
+        """The average price of the filled orders that closed the position
+        (opposite side, since it opened), from Tiger's order history."""
+        try:
+            start = int(float(since_ts or time.time() - 86400) * 1000)
+            orders = self.trade_client.get_filled_orders(account=self.account, symbol=base_symbol(symbol),
+                                                         start_time=start, end_time=int(time.time() * 1000) + 60000)
+        except Exception:  # noqa: BLE001
+            logger.warning("Tiger filled-order lookup failed for %s", symbol, exc_info=True)
+            return None
+        closing = "SELL" if str(direction).upper() == "BUY" else "BUY"
+        fills = [(int(o.filled or 0), _num(o.avg_fill_price)) for o in (orders or [])
+                 if str(getattr(o, "action", "")).upper().endswith(closing) and int(o.filled or 0) > 0
+                 and _num(o.avg_fill_price)]
+        qty = sum(q for q, _ in fills)
+        if not qty:
+            return None
+        return {"exit": sum(q * p for q, p in fills) / qty, "leg": None}
 
     def get_position_quantity(self, symbol: str) -> int:
         base = base_symbol(symbol)
