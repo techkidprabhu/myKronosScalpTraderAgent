@@ -60,6 +60,13 @@ from src.brokers.base import BrokerClient, BrokerError, Capabilities, size_num
 
 logger = logging.getLogger(__name__)
 
+# The stop / limit levels the agent attached to each deal. Kept on disk so a
+# restart doesn't forget them: without them a deal IG closed by its own stop
+# or limit couldn't be priced (P&L 0) or was written off as "closed outside
+# the agent" (31 of 53 such IG cases came within 30 min of a restart).
+LEVELS_FILE = Path(__file__).resolve().parent.parent.parent / "data" / "ig_deal_levels.json"
+LEVELS_KEEP_DAYS = 7
+
 BASE_URLS = {"DEMO": "https://demo-api.ig.com/gateway/deal", "LIVE": "https://api.ig.com/gateway/deal"}
 RESOLUTIONS = {"MIN_1": "MINUTE", "MIN_3": "MINUTE_3", "MIN_5": "MINUTE_5", "MIN_15": "MINUTE_15",
                "HOUR_1": "HOUR", "HOUR_4": "HOUR_4", "DAY": "DAY"}
@@ -262,7 +269,7 @@ class IGClient(BrokerClient):
         self._cache: dict = {}            # GET path -> (time, data) for the account endpoints
         self._specs: dict = {}            # epic -> (time, instrument_spec)
         self._fx: dict = {}               # (from, to) -> (time, rate)
-        self._levels: dict = {}           # deal id -> the stop / limit levels the agent attached
+        self._levels: dict = self._load_levels()   # deal id -> the stop / limit levels the agent attached
         self._closes: dict = {}           # (deal ids,) -> (leg, level, size) once a position has gone
         self._acct_ccy: str | None = None
         if session is None:
@@ -1043,7 +1050,62 @@ class IGClient(BrokerClient):
         pos["stop_level"], pos["limit_level"] = stop_level, limit_level
         self._levels[pos["deal_id"]] = {"stop": stop_level, "limit": limit_level,
                                         "entry": pos.get("average_cost"), "long": pos["quantity"] > 0,
-                                        "size": abs(pos["quantity"]), "symbol": pos["symbol"]}
+                                        "size": abs(pos["quantity"]), "symbol": pos["symbol"], "ts": time.time()}
+        self._save_levels()
+
+    # ---- deal levels on disk -------------------------------------------
+    levels_file = LEVELS_FILE
+
+    def _load_levels(self) -> dict:
+        try:
+            raw = json.loads(Path(self.levels_file).read_text())
+        except FileNotFoundError:
+            return {}
+        except Exception:  # noqa: BLE001 - a damaged file must not stop the broker
+            logger.warning("Could not read %s - starting without saved IG deal levels", self.levels_file, exc_info=True)
+            return {}
+        cutoff = time.time() - LEVELS_KEEP_DAYS * 86400
+        return {k: v for k, v in (raw or {}).items() if isinstance(v, dict) and float(v.get("ts") or 0) >= cutoff}
+
+    def _save_levels(self):
+        try:
+            cutoff = time.time() - LEVELS_KEEP_DAYS * 86400
+            keep = {k: v for k, v in self._levels.items() if float(v.get("ts") or time.time()) >= cutoff}
+            path = Path(self.levels_file)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(keep))
+            tmp.replace(path)
+        except Exception:  # noqa: BLE001
+            logger.warning("Could not save IG deal levels to %s", self.levels_file, exc_info=True)
+
+    def closed_position_info(self, symbol, direction, quantity, since_ts, deal_ids=None) -> dict | None:
+        """The closing level of a deal that has gone, from IG's activity
+        history: by deal id when known, else the latest close in `symbol`
+        since `since_ts`."""
+        frm = datetime.fromtimestamp(float(since_ts or time.time() - 86400), timezone.utc) - timedelta(minutes=5)
+        params = {"from": frm.strftime("%Y-%m-%dT%H:%M:%S"), "detailed": "true", "pageSize": 50}
+        found = None
+        for deal in [d for d in (deal_ids or []) if d] or [None]:
+            try:
+                q = dict(params, **({"dealId": deal} if deal else {}))
+                acts = self._request("GET", "/history/activity", 3, params=q).get("activities", [])
+            except BrokerError:
+                logger.warning("IG history lookup failed for %s", symbol, exc_info=True)
+                continue
+            for a in acts:
+                det = a.get("details", {}) or {}
+                if deal is None and (a.get("epic") or det.get("epic")) not in (symbol, None):
+                    continue
+                types = {x.get("actionType") for x in det.get("actions", [])}
+                level = det.get("level") or a.get("level")
+                if types & CLOSE_ACTIONS and level:
+                    leg = "STOP" if "STOP_ORDER_FILLED" in types else "LIMIT" if "LIMIT_ORDER_FILLED" in types else None
+                    if found is None or str(a.get("date", "")) >= str(found[2]):
+                        found = (float(level), leg, a.get("date", ""))
+            if found:
+                break
+        return {"exit": found[0], "leg": found[1]} if found else None
 
     def _attached_state(self, kind: str, ids: list[str]) -> dict:
         """State of an attached stop/target: WORKING while it is set on the

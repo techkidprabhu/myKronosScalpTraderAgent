@@ -20,3 +20,13 @@ def focus_switch_off(monkeypatch, tmp_path):
     from src import focus
     monkeypatch.setattr(focus, "SWITCH_PATH", tmp_path / "focus_mode.json")
     yield
+
+
+@pytest.fixture(autouse=True)
+def _ig_levels_in_tmp(tmp_path, monkeypatch):
+    """IG deal levels are saved to data/ig_deal_levels.json - never the real one in tests."""
+    try:
+        from src.brokers import ig
+    except Exception:  # noqa: BLE001
+        return
+    monkeypatch.setattr(ig.IGClient, "levels_file", tmp_path / "ig_deal_levels.json", raising=False)

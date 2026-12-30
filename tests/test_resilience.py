@@ -1,3 +1,4 @@
+import time
 """
 Market-calendar sleep, OpenD reconnect, paper-account DAY exits and the
 unmanaged-position alert - against the same FakeBroker as the lifecycle
@@ -294,7 +295,11 @@ def test_position_closed_outside_agent_is_reconciled(tmp_path, monkeypatch):
     o._check_unmanaged(now=1300)
     assert audit.get_active_position(SYMBOL) is None
     assert stop_id in broker.cancelled and target_id in broker.cancelled
-    assert "closed outside the agent" in worker.reporter.send.call_args.args[0]
+    # a recent trade is booked at the live price as an estimate, not dropped
+    sent = " ".join(c.args[0] for c in worker.reporter.send.call_args_list)
+    assert "an estimate" in sent
+    row = audit.conn.execute("SELECT details FROM trade_results ORDER BY id DESC LIMIT 1").fetchone()
+    assert row and '"exit_estimated": true' in row[0] and '"closed outside the agent"' in row[0]
 
 
 def test_database_position_gets_monitor_only_worker(tmp_path):
@@ -308,9 +313,10 @@ def test_database_position_gets_monitor_only_worker(tmp_path):
     assert broker.kinds() == []
 
 
-def test_software_exit_on_externally_closed_position_books_no_pnl(tmp_path, monkeypatch):
-    # The live case: the DB still had a TSLA short open after another
-    # program closed it at the broker. A stop "trigger" must not invent P&L.
+def test_software_exit_on_externally_closed_position_books_an_estimate(tmp_path, monkeypatch):
+    # The position is already gone at the broker when the stop triggers: no
+    # close order is sent, and the trade is booked (marked as an estimate)
+    # instead of vanishing from the records.
     broker = FakeBroker()
     monkeypatch.setattr(orch, "is_market_open", lambda market: True)
     worker, audit, risk, _, _ = open_position(tmp_path, broker)
@@ -319,7 +325,37 @@ def test_software_exit_on_externally_closed_position_books_no_pnl(tmp_path, monk
     worker.monitor_position()
     assert audit.get_active_position(SYMBOL) is None
     assert "close" not in broker.kinds()
+    row = audit.conn.execute("SELECT pnl, details FROM trade_results ORDER BY id DESC LIMIT 1").fetchone()
+    assert row is not None and '"exit_estimated": true' in row[1]
+    assert risk.state.daily_pnl == pytest.approx(row[0]) and row[0] < 0
+
+
+def test_old_row_closed_outside_books_no_pnl(tmp_path, monkeypatch):
+    # The live case: the DB still had a TSLA short open long after another
+    # program closed it - too old to guess a price, so nothing is invented.
+    broker = FakeBroker()
+    monkeypatch.setattr(orch, "is_market_open", lambda market: True)
+    worker, audit, risk, _, _ = open_position(tmp_path, broker)
+    audit.conn.execute("UPDATE positions SET opened_ts = ?", (time.time() - 2 * 86400,))
+    audit.conn.commit()
+    broker.held = 0
+    broker.price = 71.0
+    worker.monitor_position()
+    assert audit.get_active_position(SYMBOL) is None
     assert risk.state.daily_pnl == 0.0
+    assert audit.conn.execute("SELECT COUNT(*) FROM trade_results").fetchone()[0] == 0
+
+
+def test_broker_history_price_is_used(tmp_path, monkeypatch):
+    broker = FakeBroker()
+    monkeypatch.setattr(orch, "is_market_open", lambda market: True)
+    worker, audit, risk, _, _ = open_position(tmp_path, broker)
+    broker.closed_position_info = lambda *a, **k: {"exit": 70.9, "leg": "STOP"}
+    broker.held = 0
+    broker.price = 71.0
+    worker.monitor_position()
+    row = audit.conn.execute("SELECT details FROM trade_results ORDER BY id DESC LIMIT 1").fetchone()
+    assert '"exit": 70.9' in row[0] and '"reason": "stop-loss"' in row[0] and "exit_estimated" not in row[0]
 
 
 def test_stale_row_with_unknown_orders_is_still_reconciled(tmp_path, monkeypatch):

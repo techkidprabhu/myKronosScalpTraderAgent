@@ -16,6 +16,17 @@ that heading to the new version and date, and tag the commit
 ## [Unreleased]
 
 ### Fixed
+- **Trades lost across restarts**: 55 trades since 12 Dec were written off as "closed outside the
+  agent, P&L not recorded" (53 IG, 2 Tiger); 31 of the IG ones came within 30 minutes of a restart.
+  - IG deal levels (entry, stop, limit, size) are saved in `data/ig_deal_levels.json` (7 days) instead
+    of memory only, so a restarted agent still recognises and prices its own attached exits.
+  - Before writing a vanished position off, the agent asks the broker how it closed - IG's activity
+    history, Tiger's filled orders - and books that price (stop-loss / target when the broker says).
+  - If the broker can't tell and the trade opened within 12 hours, it is booked at the live price,
+    marked as an estimate ("≈" in Performance, noted in Telegram). Older rows are closed without
+    P&L as before.
+
+### Fixed
 - **Exits with no price from the broker were booked at the entry (P&L 0)**: 213 of 380 IG trades
   from 14-29 Dec, mostly when IG's own stop / limit closed the deal and the closing level couldn't
   be read. Now a broker-side stop / target that fills without a price is booked at the level it
