@@ -15,6 +15,15 @@ that heading to the new version and date, and tag the commit
 
 ## [Unreleased]
 
+### Fixed
+- **Exits with no price from the broker were booked at the entry (P&L 0)**: 213 of 380 IG trades
+  from 14-29 Dec, mostly when IG's own stop / limit closed the deal and the closing level couldn't
+  be read. Now a broker-side stop / target that fills without a price is booked at the level it
+  rested at (the current - possibly trailed - stop, or the target), otherwise at the live price,
+  never the entry. Such exits are marked `exit_estimated`, shown with "≈" in Performance and
+  mentioned in Telegram. Recorded IG P&L since 14 Dec: -2,382; with the stop / target levels
+  about -5,770.
+
 ### Added
 - **`kronos_scalp.min_move_atr`** (off by default): Kronos's minimum forecast move in ATRs of the
   symbol's own candles (ATR 14), e.g. 0.25 - about 0.05% on a US stock's 3-minute candle, about

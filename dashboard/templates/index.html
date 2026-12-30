@@ -4908,7 +4908,7 @@
         <td><strong class="mono">${esc(t.symbol)}</strong></td>
         <td>${esc(t.manual ? "manual" : String(t.pattern).replace(/_/g, " "))}</td>
         <td>${t.direction === "SELL" ? "Short" : t.direction === "BUY" ? "Long" : "—"}</td>
-        <td class="mono">${f(t.entry)} → ${f(t.exit)}</td>
+        <td class="mono">${f(t.entry)} → ${t.exit_estimated ? `<span title="The broker didn't report the exit price: booked at the order's level or the live price (an estimate)">≈ ${f(t.exit)}</span>` : f(t.exit)}</td>
         <td class="mono" style="text-align:right">${t.quantity == null ? "—" : Math.abs(Number(t.quantity))}</td>
         <td class="mono" style="text-align:right">${t.value ? fundsMoney(t.value) : "—"}</td>
         <td class="mono">${pfHold(t.hold_sec)}</td>

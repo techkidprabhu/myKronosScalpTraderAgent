@@ -1237,7 +1237,7 @@ class SymbolWorker:
             if state["filled"] > 0 and not state["active"]:
                 if other_id:
                     self._cancel_quietly(other_id)
-                self._finish_exit(pos, reason, [(state["filled"], state["avg_fill_price"])])
+                self._finish_exit(pos, reason, [(state["filled"], self._leg_price(pos, order_id, state))])
                 return
             if not state["active"]:
                 dead.add(order_id)  # cancelled/rejected/expired with nothing filled
@@ -1376,7 +1376,7 @@ class SymbolWorker:
                 self._mark_closing(reason)
                 return
             if state["filled"] > 0:
-                fills.append((state["filled"], state["avg_fill_price"]))
+                fills.append((state["filled"], self._leg_price(pos, order_id, state)))
 
         filled_by_broker = sum(q for q, _ in fills)
         remaining = size_num(float(pos["quantity"]) - filled_by_broker)
@@ -1556,8 +1556,43 @@ class SymbolWorker:
             # Usually means it already filled or was already cancelled.
             logger.info("Cancel of order %s for %s failed: %s", order_id, self.symbol, exc)
 
+    def _leg_price(self, pos: dict, order_id, state: dict) -> float | None:
+        """The fill price of a broker-side stop / target, or - when the broker
+        doesn't report one (IG, when its own stop or limit closed the deal and
+        the closing level couldn't be read) - the level that order was resting
+        at, marked as an estimate. Booking those at the entry price recorded
+        them as P&L 0: 213 of 380 IG trades from 14-29 Dec."""
+        price = state.get("avg_fill_price")
+        if price:
+            return float(price)
+        level = None
+        if order_id is not None and str(order_id) == str(pos.get("stop_order_id")):
+            level = pos.get("current_stop") or pos.get("initial_stop")
+        elif order_id is not None and str(order_id) == str(pos.get("target_order_id")):
+            level = pos.get("target")
+        if level:
+            self._exit_estimated = True
+            logger.warning("%s: the broker reported no price for exit order %s - booking its level %s (estimate)",
+                           self.symbol, order_id, level)
+            return float(level)
+        return None
+
     def _finish_exit(self, pos: dict, reason: str, fills: list[tuple[int, float | None]]):
         sign = 1 if pos["direction"] == "BUY" else -1
+        estimated = bool(getattr(self, "_exit_estimated", False))
+        self._exit_estimated = False
+        if any(price is None for _, price in fills):
+            # Last resort: the live price, never the entry (that books P&L 0).
+            last = None
+            try:
+                last = float(self.broker.get_current_price(self.symbol))
+            except Exception:  # noqa: BLE001
+                logger.warning("%s: no exit price and no live price - booking the entry (P&L 0)", self.symbol)
+            if last:
+                fills = [(q, p if p is not None else last) for q, p in fills]
+                estimated = True
+                logger.warning("%s: no exit price from the broker - booking the live price %s (estimate)",
+                               self.symbol, last)
         per = self._value_per_point()        # account currency per 1.0 move per 1 size (IG contracts)
         pnl = sum(
             sign * ((price if price is not None else pos["entry_price"]) - pos["entry_price"]) * qty * per
@@ -1579,10 +1614,14 @@ class SymbolWorker:
             self.symbol, deal_id, pnl,
             {"reason": reason, "entry": pos["entry_price"], "exit": avg_exit, "quantity": exit_qty,
              "direction": pos.get("direction"), "initial_stop": pos.get("initial_stop"),
-             "opened_ts": pos.get("opened_ts"), "closed_ts": time.time()},
+             "opened_ts": pos.get("opened_ts"), "closed_ts": time.time(),
+             **({"exit_estimated": True} if estimated else {})},
         )
         self.audit_log.log_snapshot(self.symbol, avg_exit, "position_closed", {"reason": reason, "pnl": pnl})
         self.reporter.report_trade_closed(self.symbol, deal_id, pnl)
+        if estimated:
+            self.reporter.send(f"<code>{esc(self.symbol)}</code>: the broker didn't report the exit price - "
+                               f"P&L booked at {avg_exit:g} (the order's level / live price), an estimate")
         if self.risk_manager.state.trading_halted:
             self.reporter.send("<b>Daily loss cap breached</b> - no new entries until tomorrow")
 

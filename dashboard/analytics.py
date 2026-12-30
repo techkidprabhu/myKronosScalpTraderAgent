@@ -99,6 +99,7 @@ def closed_trades(conn, since: float) -> list[dict]:
         trades.append({
             "ts": d["ts"], "symbol": d["epic"], "pnl": round(pnl, 2),
             "reason": det.get("reason") or "unknown", "entry": entry, "exit": det.get("exit"), "quantity": qty,
+            "exit_estimated": bool(det.get("exit_estimated")),
             "pattern": (dec or {}).get("pattern") or "unknown",
             "direction": (dec or {}).get("pattern_direction"),
             "confidence": (dec or {}).get("kronos_confidence"),
